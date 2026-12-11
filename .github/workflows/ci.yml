@@ -3,9 +3,14 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -27,3 +32,34 @@ jobs:
       - run: npx tsc --noEmit
       - run: npm run build
       - run: python -m py_compile scripts/ssc_to_viewer_json.py scripts/pack_limb_models.py
+
+      - name: Verify public assets
+        if: github.repository == 'A1oneR/piu-3d-autoplay-viewer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          test -f dist/index.html
+          local_files=$(find dist -type f \( -iname '*.vrm' -o -iname 'singles-*.js' -o -iname 'doubles-*.js' -o -iname '*bulk*up*' \) -print)
+          if [[ -d dist/avatars || -n "$local_files" ]]; then
+            echo 'The Pages build contains local-only resources.'
+            exit 1
+          fi
+      - name: Upload site
+        if: github.repository == 'A1oneR/piu-3d-autoplay-viewer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    if: github.repository == 'A1oneR/piu-3d-autoplay-viewer' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: pages
+        uses: actions/deploy-pages@v4

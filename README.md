@@ -2,6 +2,8 @@
 
 在浏览器中观看 Pump It Up 或 E舞成名踏板上的 5 键和 10 键谱面。支持导入 SM／SSC 和音频、切换难度、用 A/B 循环对照脚法，以及手动修改左右脚和封键后导出。打开网页即可播放原创的 **Neon Footwork** Demo，速度 140 BPM，包含交替跑动、双踩、Crossover、单脚和双脚长按。
 
+[打开在线 Demo](https://a1oner.github.io/piu-3d-autoplay-viewer/)，点击「播放」即可观看。
+
 ## 启动
 
 需要 Node.js 20.19+、22.12+ 或更高受支持版本，以及支持 WebGL 2 和 Web Audio 的现代浏览器。转换 SSC 时另需 Python 3.8+。
@@ -43,7 +45,7 @@ npm run preview
 - 如果本机已有上下文落脚 v4 的 LightGBM 权重，可运行 `python3 scripts/pack_limb_models.py <limb-models 目录>`，将单板和双板权重写入 `src/engine/models/`。从 GitHub 检出的项目默认使用根据踏板距离、交替偏好等规则计算的基础脚法。
 - VRM、可选权重和 `.verification/` 内的测试素材由 Git 忽略。对外部署时，请从干净检出的源码构建，构建过程会把本机可选资源打包进产物。
 
-推送或提交拉取请求后，GitHub Actions 会按锁文件安装依赖，运行 TypeScript 检查、生产构建和 Python 语法检查。
+推送或提交拉取请求后，GitHub Actions 会按锁文件安装依赖，运行 TypeScript 检查、生产构建和 Python 语法检查。主仓库的 `main` 通过检查后会自动部署到 GitHub Pages。
 
 ## 许可证
 

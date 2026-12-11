@@ -43,7 +43,11 @@ npm run preview
 - 如果本机已有上下文落脚 v4 的 LightGBM 权重，可运行 `python3 scripts/pack_limb_models.py <limb-models 目录>`，将单板和双板权重写入 `src/engine/models/`。从 GitHub 检出的项目默认使用根据踏板距离、交替偏好等规则计算的基础脚法。
 - VRM、可选权重和 `.verification/` 内的测试素材由 Git 忽略。对外部署时，请从干净检出的源码构建，构建过程会把本机可选资源打包进产物。
 
-推送或提交拉取请求后，GitHub Actions 会按锁文件安装依赖，运行 TypeScript 检查、生产构建和 Python 语法检查。项目源码的开源许可由项目所有者另行选择。
+推送或提交拉取请求后，GitHub Actions 会按锁文件安装依赖，运行 TypeScript 检查、生产构建和 Python 语法检查。
+
+## 许可证
+
+项目源码和文档采用 [MIT 许可证](LICENSE)。本机 VRM、脚法模型权重及测试素材各自遵循原有授权条款。
 
 ## 谱面 JSON
 

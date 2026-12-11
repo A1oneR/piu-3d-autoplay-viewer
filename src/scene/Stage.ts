@@ -96,18 +96,22 @@ function piuDeck(mode: Mode): Deck {
     return material;
   });
 
-  const grips = BAR_GRIPS[mode];
-  tube(object, grips[0], grips[1], BAR_RADIUS, rail);
-  for (const grip of grips) {
-    const bottom = new Vector3(grip.x, 0.088, grip.z - 0.102);
-    const bend = new Vector3(grip.x, grip.y - 0.10, grip.z);
-    tube(object, bottom, bend, BAR_RADIUS, rail);
-    tube(object, bend, grip, BAR_RADIUS, rail);
-    const end = new Mesh(new SphereGeometry(BAR_RADIUS, 18, 12), rail);
-    end.position.copy(grip);
-    end.castShadow = true;
-    object.add(end);
-    box(object, railHardware, 0.107, 0.047, 0.20, bottom.x, bottom.y, bottom.z);
+  for (const [index, grips] of BAR_GRIPS[mode].entries()) {
+    const bar = new Group();
+    bar.name = `PIU ${index + 1}P rail`;
+    tube(bar, grips[0], grips[1], BAR_RADIUS, rail);
+    for (const grip of grips) {
+      const bottom = new Vector3(grip.x, 0.088, grip.z - 0.102);
+      const bend = new Vector3(grip.x, grip.y - 0.10, grip.z);
+      tube(bar, bottom, bend, BAR_RADIUS, rail);
+      tube(bar, bend, grip, BAR_RADIUS, rail);
+      const end = new Mesh(new SphereGeometry(BAR_RADIUS, 18, 12), rail);
+      end.position.copy(grip);
+      end.castShadow = true;
+      bar.add(end);
+      box(bar, railHardware, 0.107, 0.047, 0.20, bottom.x, bottom.y, bottom.z);
+    }
+    object.add(bar);
   }
   return { object, lamps };
 }

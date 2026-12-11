@@ -35,8 +35,10 @@ export interface HandGripConfig {
 
 const Y = new Vector3(0, 1, 0);
 const X = new Vector3(1, 0, 0);
+const Z = new Vector3(0, 0, 1);
 const worldTurn = new Quaternion();
 const worldRotation = new Quaternion();
+const worldTilt = new Quaternion();
 const parentRotation = new Quaternion();
 const position = new Vector3();
 const direction = new Vector3();
@@ -53,9 +55,10 @@ function worldQuaternion(node: Object3D, orientation: Quaternion): void {
   node.updateWorldMatrix(false, true);
 }
 
-function rotateRest(node: Object3D, rest: Quaternion, yaw: number, pitch = 0): void {
+function rotateRest(node: Object3D, rest: Quaternion, yaw: number, pitch = 0, roll = 0): void {
   worldTurn.setFromAxisAngle(Y, yaw);
   worldRotation.setFromAxisAngle(X, pitch).premultiply(worldTurn).multiply(rest);
+  if (roll) worldRotation.premultiply(worldTilt.setFromAxisAngle(Z, roll));
   worldQuaternion(node, worldRotation);
 }
 
@@ -130,7 +133,6 @@ export class KinematicRig {
   private readonly la: Chain;
   private readonly ra: Chain;
   private readonly hipPosition = new Vector3();
-  private readonly forward = new Vector3();
   private readonly soleOffset = new Vector3();
   private readonly armOffset = new Vector3();
 
@@ -180,17 +182,28 @@ export class KinematicRig {
       }
     }
     let lean = pose.lean;
+    let roll = 0;
     rotateRest(spine, this.spineRest, pose.chestYaw, lean);
-    for (let iteration = 0; pose.hasRail && iteration < 4; iteration++) {
-      const gap = Math.max(this.gripGap(this.la), this.gripGap(this.ra));
-      if (gap <= 0.0002 || lean >= 0.65) break;
-      lean = Math.min(0.65, lean + gap * 4.8);
-      rotateRest(spine, this.spineRest, pose.chestYaw, lean);
+    const gripIterations = pose.separateRails ? 8 : 4;
+    for (let iteration = 0; pose.hasRail && iteration < gripIterations; iteration++) {
+      const leftGap = Math.max(0, this.gripGap(this.la));
+      const rightGap = Math.max(0, this.gripGap(this.ra));
+      const gap = Math.max(leftGap, rightGap);
+      if (gap <= 0.0002) break;
+      const nextLean = Math.min(0.65, lean + gap * 4.8);
+      const nextRoll = pose.separateRails ? MathUtils.clamp(roll + (leftGap - rightGap) * 3.8, -0.50, 0.50) : roll;
+      if (nextLean === lean && nextRoll === roll) break;
+      lean = nextLean;
+      roll = nextRoll;
+      rotateRest(spine, this.spineRest, pose.chestYaw, lean, roll);
     }
-    rotateRest(head, this.headRest, pose.chestYaw * 0.67, -0.055);
-    this.forward.set(0, 0, -1).applyAxisAngle(Y, pose.yaw * 0.68);
-    this.ll.pole.copy(this.forward);
-    this.rl.pole.copy(this.forward);
+    rotateRest(head, this.headRest, pose.chestYaw * (pose.hasRail ? 0.67 : 0.82), -0.055, roll * 0.35);
+    const kneeYaw = pose.yaw * 0.68;
+    const kneeTracking = pose.hasRail ? 0 : 0.55;
+    const leftKneeYaw = MathUtils.lerp(kneeYaw, leftYaw, kneeTracking * (1 - pose.leftBracket));
+    const rightKneeYaw = MathUtils.lerp(kneeYaw, rightYaw, kneeTracking * (1 - pose.rightBracket));
+    this.ll.pole.set(0, 0, -1).applyAxisAngle(Y, leftKneeYaw);
+    this.rl.pole.set(0, 0, -1).applyAxisAngle(Y, rightKneeYaw);
     this.ll.solve(leftYaw);
     this.rl.solve(rightYaw);
     if (pose.hasRail) {
@@ -199,17 +212,22 @@ export class KinematicRig {
       this.la.solve(0, this.handGrip?.leftRailRest);
       this.ra.solve(0, this.handGrip?.rightRailRest);
     } else {
-      this.hangArm(this.la, -1, pose.chestYaw, pose.armSwing);
-      this.hangArm(this.ra, 1, pose.chestYaw, pose.armSwing);
+      this.hangArm(this.la, -1, pose.chestYaw, pose.armSwing, pose.armDrift);
+      this.hangArm(this.ra, 1, pose.chestYaw, pose.armSwing, pose.armDrift);
     }
   }
 
-  private hangArm(chain: Chain, side: number, yaw: number, swing: number): void {
-    const reach = (chain.upperLength + chain.lowerLength) * 0.974;
+  private hangArm(chain: Chain, side: number, yaw: number, swing: number, drift: Vector3): void {
+    const length = chain.upperLength + chain.lowerLength;
+    const pitch = (side * swing + drift.z) / length;
+    const reach = length * (0.974 - Math.min(0.052, Math.max(0, -pitch) * 0.18));
     const { abduction, wristTilt } = this.relaxedArms;
     const angle = MathUtils.degToRad(abduction);
+    const outward = reach * Math.sin(angle);
+    const drop = reach * Math.cos(angle);
     chain.bones[0].getWorldPosition(chain.root);
-    this.armOffset.set(side * reach * Math.sin(angle), -reach * Math.cos(angle), -0.025 + side * swing).applyAxisAngle(Y, yaw);
+    this.armOffset.set(side * Math.max(outward * 0.68, outward + side * drift.x),
+      -drop * Math.cos(pitch) + drift.y, -0.025 + drop * Math.sin(pitch)).applyAxisAngle(Y, yaw);
     chain.target.copy(chain.root).add(this.armOffset);
     chain.pole.set(side * (0.68 + (abduction - defaultRelaxedArms.abduction) * 0.045), 0, 1).applyAxisAngle(Y, yaw);
     chain.solve(yaw, 'forearm', side * MathUtils.degToRad(wristTilt));

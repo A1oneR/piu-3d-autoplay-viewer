@@ -103,7 +103,7 @@ export class NoteHighway {
       ctx.fillStyle = '#b5a6ed17';
       ctx.fillRect(center(i) - lane / 2, 0, 1, height);
     }
-    if (lanes === 10) {
+    if (lanes === 10 && !this.surface) {
       ctx.fillStyle = '#b19ae16b';
       ctx.fillRect(center(5) - lane / 2, 0, 1, height);
     }

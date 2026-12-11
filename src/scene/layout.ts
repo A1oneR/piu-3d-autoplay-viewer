@@ -25,9 +25,12 @@ export const DOUBLE_PADS = [-DECK_SPACING / 2, DECK_SPACING / 2].flatMap(x =>
 export const PAD_POSITIONS: Record<Mode, readonly Vector3[]> = { single: SINGLE_PADS, double: DOUBLE_PADS };
 export const DECK_CENTERS: Record<Mode, readonly number[]> = { single: [0], double: [-DECK_SPACING / 2, DECK_SPACING / 2] };
 
-export const SINGLE_GRIPS = [new Vector3(-0.49, 1.05, 0.637), new Vector3(0.49, 1.05, 0.637)] as const;
-export const DOUBLE_GRIPS = [new Vector3(-1.02, 1.05, 0.637), new Vector3(1.02, 1.05, 0.637)] as const;
-export const BAR_GRIPS = { single: SINGLE_GRIPS, double: DOUBLE_GRIPS };
+const railGrips = (center: number, halfWidth: number) =>
+  [new Vector3(center - halfWidth, 1.05, 0.637), new Vector3(center + halfWidth, 1.05, 0.637)] as const;
+export const BAR_GRIPS = {
+  single: [railGrips(0, 0.49)],
+  double: [railGrips(-DECK_SPACING / 2, 0.45), railGrips(DECK_SPACING / 2, 0.45)],
+} as const;
 export const BAR_RADIUS = 0.027;
 
 // Open E5-style deck with large corner plates and a small center plate.

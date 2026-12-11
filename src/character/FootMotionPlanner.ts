@@ -8,6 +8,7 @@ import type { PadVertex, Preview } from '../scene/layout';
 
 interface Placement {
   point: Vector3;
+  stance: Vector3;
   yaw?: number;
 }
 
@@ -22,6 +23,8 @@ interface Step extends Placement {
 
 export interface FootSample {
   point: Vector3;
+  stance: Vector3;
+  travelYaw: number;
   support: number;
   impact: number;
   yaw?: number;
@@ -60,14 +63,20 @@ function contactSteps(notes: Note[], chart: Chart, foot: Foot, preview: Preview,
   const landings = pads.map((_, index) => landingOutline(preview, chart.mode, index, 0.054, centerScale));
   const edges = pads.map((_, index) => landingOutline(preview, chart.mode, index, 0.026, centerScale));
   const place = (from: Vector3, pad: number, pair?: [number, number]): Placement => {
-    if (!pair) return { point: nearestOnPanel(from, landings[pad], pads[pad].y) };
+    if (!pair) {
+      const point = nearestOnPanel(from, landings[pad], pads[pad].y);
+      // Estimate the stance from both the contact and the intended key, even on adjacent edges.
+      const stance = preview === 'e5' ? point.clone().lerp(pads[pad], 0.66) : point;
+      return { point, stance };
+    }
     const a = pads[pair[0]];
     const b = pads[pair[1]];
     const toeFirst = a.z === b.z ? (foot === 'L' ? a.x < b.x : a.x > b.x) : a.z < b.z;
     const toe = toeFirst ? a : b;
     const heel = toeFirst ? b : a;
     const point = nearestOnPanel(b, edges[pair[0]], a.y).lerp(nearestOnPanel(a, edges[pair[1]], b.y), 0.5);
-    return { point, yaw: Math.atan2(heel.x - toe.x, heel.z - toe.z) };
+    const stance = preview === 'e5' ? a.clone().lerp(b, 0.5).lerp(point, 0.34) : point;
+    return { point, stance, yaw: Math.atan2(heel.x - toe.x, heel.z - toe.z) };
   };
   const steps: Step[] = [];
   for (const event of footContacts(notes, preview)) {
@@ -110,6 +119,8 @@ export class FootMotionPlanner {
     const prev = steps[index - 1];
     const next = steps[index];
     out.point.copy(prev?.point ?? this.idle[foot]);
+    out.stance.copy(prev?.stance ?? this.idle[foot]);
+    out.travelYaw = 0;
     const defaultYaw = this.preview === 'e5' ? 0 : undefined;
     out.yaw = prev?.yaw ?? defaultYaw;
     out.bracket = Number(prev?.yaw !== undefined);
@@ -117,6 +128,7 @@ export class FootMotionPlanner {
       const settleEnd = Math.min(prev.release, prev.settleAt + 0.09);
       const mix = smooth(Math.min(1, (time - prev.settleAt) / (settleEnd - prev.settleAt)));
       out.point.lerp(prev.rest.point, mix);
+      out.stance.lerp(prev.rest.stance, mix);
       if (out.yaw !== undefined) out.yaw = turn(out.yaw, prev.rest.yaw ?? 0, mix);
       out.bracket += (Number(prev.rest.yaw !== undefined) - out.bracket) * mix;
       if (mix === 1) out.yaw = prev.rest.yaw ?? defaultYaw;
@@ -138,12 +150,19 @@ export class FootMotionPlanner {
 
     const phase = (time - depart) / (next.land - depart);
     const mix = smooth(phase);
+    const verticalArc = Math.sin(phase * Math.PI);
+    if (this.preview === 'e5' && !pivot) {
+      const travelX = next.stance.x - out.stance.x;
+      const travelZ = next.stance.z - out.stance.z;
+      out.travelYaw = -Math.atan2(travelX, 0.24 + Math.abs(travelZ)) * verticalArc;
+    }
+    out.stance.lerp(next.stance, mix);
     out.point.lerp(next.point, mix);
     if (out.yaw !== undefined || next.yaw !== undefined) out.yaw = turn(out.yaw ?? 0, next.yaw ?? 0, mix);
     out.bracket += (Number(next.yaw !== undefined) - out.bracket) * mix;
     if (pivot) return;
     const stride = Math.max(repeatLift, Math.min(1.15, distance * 2.7));
-    out.point.y += lift * stride * Math.sin(phase * Math.PI) ** 1.5;
-    out.support = 1 - Math.sin(phase * Math.PI) * Math.min(0.88, stride);
+    out.point.y += lift * stride * verticalArc ** 1.5;
+    out.support = 1 - verticalArc * Math.min(0.88, stride);
   }
 }

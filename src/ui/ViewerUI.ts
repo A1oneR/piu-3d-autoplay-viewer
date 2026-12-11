@@ -69,6 +69,8 @@ export class ViewerUI {
   private readonly mode: HTMLSelectElement;
   private readonly preview: HTMLSelectElement;
   private readonly rig: HTMLSelectElement;
+  private readonly arcadeSide: HTMLSelectElement;
+  private singleArcadeSide: ArcadeSide;
   private readonly clock: HTMLElement;
   private readonly combo: HTMLElement;
   private readonly duration: HTMLElement;
@@ -131,7 +133,7 @@ export class ViewerUI {
               <div class="stage-display-controls">
                 <select id="arrow-palette" aria-label="箭头配色"><option value="keys">键位色</option><option value="feet">左右脚色</option></select>
                 <button id="toggle-arcade" class="tool" type="button" aria-pressed="true">街机屏</button>
-                <select id="arcade-side" aria-label="街机谱道位置"><option value="left">谱道靠左</option><option value="right">谱道靠右</option></select>
+                <select id="arcade-side" aria-label="街机谱道位置"><option value="left">谱道靠左</option><option value="right">谱道靠右</option><option value="center" hidden>谱道居中</option></select>
               </div>
               <button id="reset-camera" class="tool camera-button" type="button"><span aria-hidden="true">⟲</span> 重置镜头</button>
             </div>
@@ -238,11 +240,14 @@ export class ViewerUI {
     });
     byId(root, 'ssc-cancel').addEventListener('click', () => this.cancelSscChoice());
     if (window.matchMedia('(max-width: 760px)').matches) this.root.querySelector('details')!.open = false;
-    this.bindControls(tuning, display.arcadeSide);
+    this.arcadeSide = byId(root, 'arcade-side');
+    this.singleArcadeSide = display.arcadeSide;
+    this.arcadeSide.value = this.singleArcadeSide;
+    this.bindControls(tuning);
     this.bindDrop();
   }
 
-  private bindControls(tuning: Tuning, initialSide: ArcadeSide): void {
+  private bindControls(tuning: Tuning): void {
     byId(this.root, 'open-recent').addEventListener('click', () => { void this.showRecent(); });
     byId(this.root, 'recent-close').addEventListener('click', () => byId<HTMLDialogElement>(this.root, 'recent-dialog').close());
     for (const type of ['chart', 'audio', 'vrm']) {
@@ -257,9 +262,12 @@ export class ViewerUI {
     this.preview.addEventListener('change', () => this.callbacks.preview(this.preview.value as Preview));
     const palette = byId<HTMLSelectElement>(this.root, 'arrow-palette');
     palette.addEventListener('change', () => this.callbacks.palette(palette.value as ArrowPalette));
-    const arcadeSide = byId<HTMLSelectElement>(this.root, 'arcade-side');
-    arcadeSide.value = initialSide;
-    arcadeSide.addEventListener('change', () => this.callbacks.arcadeSide(arcadeSide.value as ArcadeSide));
+    this.arcadeSide.addEventListener('change', () => {
+      const side = this.arcadeSide.value;
+      if (side !== 'left' && side !== 'right') return;
+      this.singleArcadeSide = side;
+      this.callbacks.arcadeSide(side);
+    });
     const arcade = byId<HTMLButtonElement>(this.root, 'toggle-arcade');
     arcade.addEventListener('click', () => {
       const enabled = arcade.getAttribute('aria-pressed') !== 'true';
@@ -481,6 +489,8 @@ export class ViewerUI {
 
   setMode(mode: Mode): void {
     this.mode.value = mode;
+    this.arcadeSide.disabled = mode === 'double';
+    this.arcadeSide.value = mode === 'double' ? 'center' : this.singleArcadeSide;
   }
 
   setRate(rate: Speed): void {

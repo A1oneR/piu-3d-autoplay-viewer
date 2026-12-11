@@ -25,7 +25,7 @@ export class ArcadeDisplay {
   private lastLights = -1;
   private lastPalette?: ArrowPalette;
   private lastScrollRate = NaN;
-  private lastSide?: ArcadeSide;
+  private lastSide?: ArcadeSide | 'center';
 
   constructor(private readonly settings: HighwaySettings) {
     this.object.name = 'Arcade score display';
@@ -67,17 +67,18 @@ export class ArcadeDisplay {
   render(time: number, active: readonly boolean[], combo: number): void {
     if (!this.highway || !this.chart) return;
     const flags = active.reduce((value, hit, index) => value | (Number(hit) << index), 0);
-    const { palette, arcadeScrollRate, arcadeSide } = this.settings;
+    const { palette, arcadeScrollRate } = this.settings;
+    const side = this.chart.mode === 'double' ? 'center' : this.settings.arcadeSide;
     if (this.lastTime === time && this.lastLights === flags && this.lastPalette === palette
-      && this.lastScrollRate === arcadeScrollRate && this.lastSide === arcadeSide) return;
+      && this.lastScrollRate === arcadeScrollRate && this.lastSide === side) return;
     this.lastTime = time;
     this.lastLights = flags;
     this.lastPalette = palette;
     this.lastScrollRate = arcadeScrollRate;
-    this.lastSide = arcadeSide;
+    this.lastSide = side;
     this.highway.render(time, active);
     const ctx = this.context;
-    const fieldX = arcadeSide === 'left' ? fieldInset : width - fieldInset - field.width;
+    const fieldX = side === 'center' ? (width - field.width) / 2 : side === 'left' ? fieldInset : width - fieldInset - field.width;
     ctx.fillStyle = '#131622';
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#0b101c';

@@ -220,6 +220,11 @@ export class FootMotionPlanner {
         const distance = Math.hypot(dx, dz);
         if (distance < 0.08) continue;
         const depart = departure(step, previous, distance, false);
+        const exit = this.planDiagonalExit(foot, previous, step, depart, opposite);
+        if (exit) {
+          offsets.push([step, exit]);
+          continue;
+        }
         const normal = new Vector3(-dz / distance, 0, dx / distance);
         const frontPass = this.planFrontPass(from, step, depart, foot, normal, opposite);
         if (frontPass !== undefined) {
@@ -243,6 +248,46 @@ export class FootMotionPlanner {
     }
     // Estimate all crossings from the same paths before applying the sideways offsets.
     for (const [step, offset] of offsets) step.detour = offset;
+  }
+
+  private planDiagonalExit(foot: Foot, previous: Step | undefined, step: Step, depart: number, opposite: FootSample): Vector3 | undefined {
+    if (!previous || step.land - depart < 0.16) return;
+    const other = foot === 'L' ? 'R' : 'L';
+    const inside = foot === 'L' ? 1 : -1;
+    const from = previous.rest.point;
+    const dx = step.point.x - from.x;
+    const dz = step.point.z - from.z;
+    if (dx * inside > -0.16 || Math.abs(dz) < 0.16) return;
+
+    this.sample(other, previous.land, 0, opposite);
+    const startDepth = previous.rest.stance.z - opposite.stance.z;
+    const side = Math.sign(startDepth);
+    if ((previous.rest.stance.x - opposite.stance.x) * inside < 0.16 || Math.abs(startDepth) < 0.12) return;
+    this.sample(other, step.land, 0, opposite);
+    if ((step.stance.x - opposite.stance.x) * inside > -0.12 || (step.stance.z - opposite.stance.z) * side > -0.12) return;
+
+    const advance = lateralAdvance(dx);
+    const referenceLift = 0.10;
+    const stride = Math.min(1.15, Math.hypot(dx, dz) * 2.7);
+    const samples = Array.from({ length: 11 }, (_, index) => {
+      const phase = (index + 1) / 12;
+      this.sample(other, MathUtils.lerp(depart, step.land, phase), referenceLift, opposite);
+      const mix = smooth(phase);
+      const x = MathUtils.lerp(from.x, step.point.x, mix) + advance * mix * (1 - mix) - opposite.point.x;
+      const z = MathUtils.lerp(from.z, step.point.z, mix) - opposite.point.z;
+      const liftArc = Math.sin(phase * Math.PI);
+      const y = MathUtils.lerp(from.y, step.point.y, mix) + referenceLift * stride * liftArc ** 1.5 - opposite.point.y;
+      return { x, y, z, arc: liftArc ** 2 };
+    });
+    if (!samples.some(({ x, z }) => x * inside > 0.09 && z * side < -0.045)) return;
+
+    // Clear the support leg on the original depth side before moving across to the new panel.
+    // The offset vanishes at both ends of the swing, leaving the two contacts intact.
+    const outward = -inside * Math.min(0.09, Math.abs(dx) * 0.35);
+    const around = side * Math.min(0.20, Math.abs(dz) * 0.67);
+    const clearance = Math.min(0.08, Math.abs(dz) * 0.30);
+    if (samples.some(({ x, y, z, arc }) => Math.hypot(x + outward * arc, y + clearance * arc, z + around * arc) < 0.115)) return;
+    return new Vector3(outward, clearance, around);
   }
 
   private planFrontPass(from: Vector3, step: Step, depart: number, foot: Foot, normal: Vector3, opposite: FootSample): number | undefined {

@@ -1,0 +1,230 @@
+import { builtinRelaxedArms, hasBuiltinAvatar, relaxedArmLimit } from '../character/avatars';
+import type { AvatarSelection, BuiltinAvatar, RelaxedArmTuning } from '../character/avatars';
+import { hasInferredFoot } from '../engine/chart';
+import type { Chart, Foot } from '../engine/chart';
+import { loopSelection } from '../engine/LoopRange';
+import type { PlaybackSnapshot } from '../engine/PlaybackEngine';
+import type { Mode, Preview } from '../scene/layout';
+import { e5CenterRange } from '../scene/layout';
+import type { ArcadeSide } from '../ui/NoteHighway';
+
+const preferencesKey = 'piu-viewer:preferences:v1';
+const avatarStore = 'avatars';
+const avatarKey = 'last-import';
+const playbackStore = 'playback';
+const playbackKey = 'last-session';
+const footworkKeys = new WeakMap<Chart, string>();
+export const scrollRange = { min: 0.25, max: 8 };
+
+export interface ViewerPreferences {
+  avatar: AvatarSelection;
+  preview?: Preview;
+  manualPreview: boolean;
+  arcadeSide: ArcadeSide;
+  scrollRate: number;
+  arcadeScrollRate: number;
+  armTuning: Record<BuiltinAvatar, RelaxedArmTuning>;
+  e5CenterScale: number;
+}
+
+function readJSON(key: string): unknown {
+  try { return JSON.parse(localStorage.getItem(key) ?? 'null'); }
+  catch { return undefined; }
+}
+
+export function readPreferences(): ViewerPreferences {
+  const stored = readJSON(preferencesKey) as Partial<ViewerPreferences> | null | undefined;
+  const { avatar, preview, manualPreview, arcadeSide, scrollRate, arcadeScrollRate, armTuning, e5CenterScale } = stored ?? {};
+  const clamp = (value: unknown, min: number, max: number, fallback: number): number =>
+    typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+  const arms = (id: BuiltinAvatar): RelaxedArmTuning => ({
+    abduction: clamp(armTuning?.[id]?.abduction, 0, relaxedArmLimit.abduction, builtinRelaxedArms.abduction),
+    wristTilt: clamp(armTuning?.[id]?.wristTilt, 0, relaxedArmLimit.wristTilt, builtinRelaxedArms.wristTilt),
+  });
+  const speed = (value: unknown, fallback: number): number =>
+    Math.round(clamp(value, scrollRange.min, scrollRange.max, fallback) * 20) / 20;
+  return {
+    avatar: avatar === 'vrm' || (typeof avatar === 'string' && hasBuiltinAvatar(avatar)) ? avatar : 'default',
+    preview: preview === 'piu' || preview === 'e5' ? preview : undefined,
+    manualPreview: manualPreview === true || (manualPreview === undefined && (preview === 'piu' || preview === 'e5')),
+    arcadeSide: arcadeSide === 'right' ? 'right' : 'left',
+    scrollRate: speed(scrollRate, 1),
+    arcadeScrollRate: speed(arcadeScrollRate, speed(scrollRate, 1)),
+    armTuning: { 'yan-regular': arms('yan-regular'), 'yan-street': arms('yan-street') },
+    e5CenterScale: clamp(e5CenterScale, e5CenterRange.min, e5CenterRange.max, 1),
+  };
+}
+
+export function savePreferences(preferences: ViewerPreferences): boolean {
+  try {
+    localStorage.setItem(preferencesKey, JSON.stringify(preferences));
+    return true;
+  } catch { return false; }
+}
+
+export function footworkKey(chart: Chart): string {
+  const cached = footworkKeys.get(chart);
+  if (cached) return cached;
+  // Fingerprint the unedited score, independently of the import filename and preview mode.
+  // Include explicit source annotations so a different exported JSON keeps its own edits.
+  const content = JSON.stringify([chart.sourceTitle ?? chart.title, chart.difficulty, chart.sourceVariant, chart.mode, chart.bpm,
+    chart.notes.map(note => [note.time, note.pad, note.type === 'hold' ? note.endTime : null,
+      hasInferredFoot(note) ? null : note.foot, note.footLocked === true])]);
+  const key = `piu-viewer:footwork:v1:${contentHash(content)}`;
+  footworkKeys.set(chart, key);
+  return key;
+}
+
+export function contentHash(content: string): string {
+  let hash = 0xcbf29ce484222325n;
+  for (const byte of new TextEncoder().encode(content)) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  return hash.toString(16);
+}
+
+export function readFootwork(chart: Chart): Map<number, Foot | null> {
+  const edits = new Map<number, Foot | null>();
+  const stored = readJSON(footworkKey(chart));
+  if (Array.isArray(stored)) for (const entry of stored) {
+    if (!Array.isArray(entry) || entry.length !== 2) continue;
+    const [index, foot] = entry;
+    if (Number.isInteger(index) && chart.notes[index] && (foot === 'L' || foot === 'R' || (foot === null && chart.notes[index].footLocked))) {
+      edits.set(index, foot);
+    }
+  }
+  return edits;
+}
+
+export function saveFootwork(key: string, edits: ReadonlyMap<number, Foot | null>): boolean {
+  try {
+    if (edits.size) localStorage.setItem(key, JSON.stringify([...edits]));
+    else localStorage.removeItem(key);
+    return true;
+  } catch { return false; }
+}
+
+export interface LocalAvatar { name: string; blob: Blob }
+
+async function databaseRequest<T>(storeName: string, mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = indexedDB.open('piu-viewer', 2);
+    request.onupgradeneeded = () => {
+      for (const name of [avatarStore, playbackStore]) {
+        if (!request.result.objectStoreNames.contains(name)) request.result.createObjectStore(name);
+      }
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => resolve(request.result);
+  });
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const transaction = database.transaction(storeName, mode);
+      const request = operation(transaction.objectStore(storeName));
+      transaction.oncomplete = () => resolve(request.result);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  } finally { database.close(); }
+}
+
+export async function readLocalAvatar(): Promise<LocalAvatar | undefined> {
+  try {
+    const record = await databaseRequest(avatarStore, 'readonly', store => store.get(avatarKey)) as Partial<LocalAvatar> | undefined;
+    if (record?.blob instanceof Blob && typeof record.name === 'string') return { blob: record.blob, name: record.name };
+  } catch { return undefined; }
+}
+
+export async function saveLocalAvatar(file: File): Promise<boolean> {
+  try {
+    await databaseRequest(avatarStore, 'readwrite', store => store.put({ name: file.name, blob: file }, avatarKey));
+    return true;
+  } catch { return false; }
+}
+
+export interface PlaybackMedia {
+  id: string;
+  charts: File[];
+  audio?: File;
+  mode: Mode;
+  demo: Preview;
+  title?: string;
+  openedAt?: number;
+}
+
+export interface PlaybackCheckpoint {
+  difficulty?: number;
+  difficultyName?: string;
+  snapshot: PlaybackSnapshot;
+}
+
+const checkpointKey = (id: string): string => `piu-viewer:playback:v1:${id}`;
+const songKey = (id: string): string => `song:${id}`;
+
+export function readCheckpoint(id: string): PlaybackCheckpoint | undefined {
+  const entry = readJSON(checkpointKey(id)) as Partial<PlaybackCheckpoint> | null | undefined;
+  const snapshot = entry?.snapshot;
+  if (!snapshot || !Number.isFinite(snapshot.time) || !Number.isFinite(snapshot.startTime) || !Number.isFinite(snapshot.chartEnd)) return;
+  return {
+    difficulty: Number.isInteger(entry.difficulty) && entry.difficulty! >= 0 ? entry.difficulty : undefined,
+    difficultyName: typeof entry.difficultyName === 'string' ? entry.difficultyName : undefined,
+    snapshot: {
+      time: snapshot.time, startTime: snapshot.startTime, chartEnd: snapshot.chartEnd,
+      rate: snapshot.rate === 0.25 || snapshot.rate === 0.5 ? snapshot.rate : 1,
+      loop: loopSelection(Number.isFinite(snapshot.loop?.a) ? snapshot.loop.a : undefined,
+        Number.isFinite(snapshot.loop?.b) ? snapshot.loop.b : undefined, snapshot.loop?.enabled === true),
+    },
+  };
+}
+
+export function saveCheckpoint(id: string, value: PlaybackCheckpoint): boolean {
+  try {
+    localStorage.setItem(checkpointKey(id), JSON.stringify(value));
+    return true;
+  } catch { return false; }
+}
+
+function toPlaybackMedia(value: unknown): PlaybackMedia | undefined {
+  const saved = value as Partial<PlaybackMedia> | null | undefined;
+  if (typeof saved?.id !== 'string' || !Array.isArray(saved.charts) || !saved.charts.every(file => file instanceof File)) return;
+  return { id: saved.id, charts: saved.charts, audio: saved.audio instanceof File ? saved.audio : undefined,
+    mode: saved.mode === 'double' ? 'double' : 'single', demo: saved.demo === 'e5' ? 'e5' : 'piu',
+    title: typeof saved.title === 'string' ? saved.title : undefined,
+    openedAt: Number.isFinite(saved.openedAt) ? saved.openedAt : undefined };
+}
+
+export async function readPlaybackMedia(id?: string): Promise<PlaybackMedia | undefined> {
+  try {
+    const saved: unknown = await databaseRequest(playbackStore, 'readonly', store => store.get(id ? songKey(id) : playbackKey));
+    return !id && typeof saved === 'string' ? readPlaybackMedia(saved) : toPlaybackMedia(saved);
+  } catch { return undefined; }
+}
+
+export async function savePlaybackMedia(media: PlaybackMedia): Promise<boolean> {
+  try {
+    await databaseRequest(playbackStore, 'readwrite', store => {
+      if (!media.charts.length) return store.put(media, playbackKey);
+      store.put(media, songKey(media.id));
+      return store.put(media.id, playbackKey);
+    });
+    return true;
+  } catch { return false; }
+}
+
+export interface RecentImport {
+  id: string;
+  title: string;
+  audio?: string;
+  difficulty?: string;
+  time?: number;
+}
+
+export async function readRecentImports(): Promise<RecentImport[]> {
+  try {
+    const range = IDBKeyRange.bound('song:', 'song:\uffff');
+    const rows: unknown[] = await databaseRequest(playbackStore, 'readonly', store => store.getAll(range));
+    return rows.map(toPlaybackMedia).filter((media): media is PlaybackMedia => Boolean(media?.charts.length))
+      .sort((a, b) => (b.openedAt ?? 0) - (a.openedAt ?? 0)).map(media => {
+        const checkpoint = readCheckpoint(media.id);
+        return { id: media.id, title: media.title ?? media.charts[0].name,
+          audio: media.audio?.name, difficulty: checkpoint?.difficultyName, time: checkpoint?.snapshot.time };
+      });
+  } catch { return []; }
+}

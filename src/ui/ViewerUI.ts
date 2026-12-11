@@ -1,0 +1,594 @@
+import type { Chart } from '../engine/chart';
+import type { FootEdit } from '../engine/footworkEdits';
+import type { Speed } from '../engine/PlaybackEngine';
+import type { SscDifficulty } from '../engine/parseSsc';
+import type { LoopPoint, LoopSelection } from '../engine/LoopRange';
+import type { Tuning } from '../character/MotionController';
+import { builtinAvatars, hasBuiltinAvatar, relaxedArmLimit } from '../character/avatars';
+import type { AvatarSelection, RelaxedArmTuning } from '../character/avatars';
+import { ARROWS, PAD_NAMES, e5CenterRange } from '../scene/layout';
+import type { Mode, Preview } from '../scene/layout';
+import { LoopControls } from './LoopControls';
+import { FootEditor } from './FootEditor';
+import { scrollRange } from '../storage/viewerStorage';
+import type { RecentImport } from '../storage/viewerStorage';
+import type { ArcadeSide, ArrowPalette, HighwaySettings } from './NoteHighway';
+
+type Files = (files: File[]) => void;
+type Callbacks = {
+  files: Files;
+  recentImports: () => Promise<RecentImport[]>;
+  openRecent: (id: string) => void;
+  play: () => void;
+  seek: (time: number) => void;
+  scrub: (active: boolean) => void;
+  setLoopPoint: (point: LoopPoint, time?: number) => void;
+  toggleLoop: () => void;
+  time: () => number;
+  editFootwork: (changes: readonly FootEdit[]) => void;
+  exportFootwork: () => void;
+  rate: (value: Speed) => void;
+  mode: (value: Mode) => void;
+  preview: (value: Preview) => void;
+  palette: (value: ArrowPalette) => void;
+  scrollRate: (value: number) => void;
+  arcadeScrollRate: (value: number) => void;
+  arcadeSide: (value: ArcadeSide) => void;
+  armTuning: (key: keyof RelaxedArmTuning, value: number) => void;
+  e5CenterScale: (value: number) => void;
+  showArcade: (value: boolean) => void;
+  difficulty: (index: number) => void;
+  character: (value: AvatarSelection) => void;
+  demo: () => void;
+  resetCamera: () => void;
+  clearAudio: () => void;
+  pad: (index: number) => void;
+};
+const rates: Speed[] = [0.25, 0.5, 1];
+const audioAccept = '.mp3,.ogg,.wav,audio/mpeg,audio/ogg,audio/wav';
+
+function byId<T extends HTMLElement>(root: HTMLElement, id: string): T {
+  return root.querySelector<T>(`#${id}`)!;
+}
+
+function stamp(seconds: number): string {
+  const units = Math.floor(Math.abs(seconds) * 100 + 0.000001);
+  const minutes = Math.floor(units / 6000);
+  const whole = Math.floor(units / 100) % 60;
+  return `${seconds < 0 ? '−' : ''}${String(minutes).padStart(2, '0')}:${String(whole).padStart(2, '0')}.${String(units % 100).padStart(2, '0')}`;
+}
+
+export class ViewerUI {
+  readonly stage: HTMLElement;
+  readonly highway: HTMLCanvasElement;
+  private readonly slider: HTMLInputElement;
+  private readonly loopControls: LoopControls;
+  private readonly footEditor: FootEditor;
+  private readonly playButton: HTMLButtonElement;
+  private readonly status: HTMLElement;
+  private readonly mode: HTMLSelectElement;
+  private readonly preview: HTMLSelectElement;
+  private readonly rig: HTMLSelectElement;
+  private readonly clock: HTMLElement;
+  private readonly combo: HTMLElement;
+  private readonly duration: HTMLElement;
+  private readonly padButtons: HTMLElement;
+  private readonly loadVrm: HTMLButtonElement;
+  private readonly audioStatus: HTMLElement;
+  private readonly sscDialog: HTMLDialogElement;
+  private readonly sscForm: HTMLFormElement;
+  private readonly sscDifficulty: HTMLSelectElement;
+  private readonly sscDifficultyControl: HTMLElement;
+  private sscDifficulties?: readonly SscDifficulty[];
+  private sscSelection?: (index?: number) => void;
+  private readonly debugButtons: HTMLButtonElement[] = [];
+  private wasPlaying = false;
+  private scrubbing = false;
+
+  constructor(private readonly root: HTMLElement, tuning: Tuning, private readonly callbacks: Callbacks,
+    display: Pick<HighwaySettings, 'arcadeSide' | 'scrollRate' | 'arcadeScrollRate'> & { e5CenterScale: number }) {
+    root.innerHTML = `
+      <div class="app-shell">
+        <header class="topbar">
+          <div class="brand">
+            <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+            <div><h1>PIU <span>3D</span></h1><div class="brand-sub">AUTOPLAY VIEWER</div></div>
+          </div>
+          <nav class="tools" aria-label="导入与视图">
+            <div class="imports">
+              <button id="open-chart" class="tool" type="button" title="可同时选择谱面和一份配套音频"><span aria-hidden="true">♪</span> 导入谱面＋音频</button>
+              <button id="open-recent" class="tool" type="button">最近导入</button>
+              <button id="open-audio" class="tool" type="button"><span aria-hidden="true">◖))</span> 导入音频</button>
+              <button id="open-vrm" class="tool" type="button"><span aria-hidden="true">◇</span> 导入 VRM</button>
+            </div>
+            <div class="selectors">
+              <label class="select-wrap"><span>模式</span><select id="mode" aria-label="踏板模式"><option value="single">Single · 5 键</option><option value="double">Double · 10 键</option></select></label>
+              <label class="select-wrap"><span>踏板</span><select id="preview" aria-label="踏板预览方式"><option value="piu">PIU · 有栏杆</option><option value="e5">E舞成名 · 无栏杆</option></select></label>
+              <label id="ssc-difficulty-control" class="select-wrap" hidden><span>难度</span><select id="ssc-difficulty" aria-label="SSC 难度"></select></label>
+              <label class="select-wrap"><span>角色</span><select id="rig" aria-label="角色模型"><option value="default">程序化人偶</option><option value="vrm" disabled>本地 VRM</option>${Object.keys(builtinAvatars).filter(hasBuiltinAvatar).map(id => `<option value="${id}">${builtinAvatars[id].label}</option>`).join('')}</select></label>
+            </div>
+          </nav>
+          <input id="file-chart" type="file" accept=".ssc,.sm,.json,application/json,${audioAccept}" multiple hidden>
+          <input id="file-audio" type="file" accept="${audioAccept}" hidden>
+          <input id="file-vrm" type="file" accept=".vrm" hidden>
+        </header>
+
+        <main class="workspace">
+          <section class="panel chart-panel" aria-labelledby="chart-heading">
+            <div class="panel-heading"><h2 id="chart-heading">谱面</h2><button id="foot-open" class="tool" type="button">编辑脚法</button></div>
+            <div class="chart-summary"><strong id="chart-title"></strong><span id="chart-meta"></span></div>
+            <div class="highway-frame"><canvas id="highway" aria-label="由下至上滚动的谱面"></canvas></div>
+            <div class="scroll-controls">
+              <div class="scroll-control"><label for="scroll-rate">左侧谱面流速<output id="scroll-rate-value" for="scroll-rate"></output></label><input id="scroll-rate" aria-label="谱面流速" type="range" min="${scrollRange.min}" max="${scrollRange.max}" step="0.05" value="${display.scrollRate}"></div>
+              <div class="scroll-control"><label for="arcade-scroll-rate">街机屏流速<output id="arcade-scroll-rate-value" for="arcade-scroll-rate"></output></label><input id="arcade-scroll-rate" aria-label="街机屏流速" type="range" min="${scrollRange.min}" max="${scrollRange.max}" step="0.05" value="${display.arcadeScrollRate}"></div>
+            </div>
+            <div class="legend"><span><i></i> 左脚 L</span><span><i></i> 右脚 R</span></div>
+          </section>
+
+          <section class="panel viewport" aria-label="3D 角色舞台">
+            <div id="stage"></div>
+            <div class="viewport-top">
+              <div class="stage-display-controls">
+                <select id="arrow-palette" aria-label="箭头配色"><option value="keys">键位色</option><option value="feet">左右脚色</option></select>
+                <button id="toggle-arcade" class="tool" type="button" aria-pressed="true">街机屏</button>
+                <select id="arcade-side" aria-label="街机谱道位置"><option value="left">谱道靠左</option><option value="right">谱道靠右</option></select>
+              </div>
+              <button id="reset-camera" class="tool camera-button" type="button"><span aria-hidden="true">⟲</span> 重置镜头</button>
+            </div>
+            <div class="viewport-bottom"><span id="stage-mode"></span><span>拖动旋转 · 滚轮缩放</span></div>
+            <div id="stage-error" class="stage-error" hidden></div>
+          </section>
+
+          <aside class="panel debug-panel">
+            <details open>
+              <summary><h2>动作调校</h2><span aria-hidden="true"></span></summary>
+              <div class="debug-body">
+                <div class="tuning" id="tuning"></div>
+                <fieldset class="tuning e5-tuning" id="e5-tuning" disabled>
+                  <legend>E舞</legend>
+                  <label><span>手臂外展<output></output></span><input type="range" id="arm-abduction" min="0" max="${relaxedArmLimit.abduction}" step="0.5"></label>
+                  <label><span>手腕外倾<output></output></span><input type="range" id="wrist-tilt" min="0" max="${relaxedArmLimit.wristTilt}" step="0.5"></label>
+                  <label><span>中键大小<output></output></span><input type="range" id="e5-center-scale" min="${e5CenterRange.min}" max="${e5CenterRange.max}" step="0.01" value="${display.e5CenterScale}"></label>
+                </fieldset>
+                <section class="pad-section"><h3>踏板测试</h3><div id="pad-buttons"></div></section>
+                <section class="source-section">
+                  <h3>素材</h3>
+                  <button id="reset-demo" class="tool demo-button" type="button">载入内置 Demo <span aria-hidden="true">↗</span></button>
+                  <div class="audio-row"><span id="audio-status" title="未加载音频">内部时钟</span><button id="clear-audio" class="text-button" type="button" hidden aria-label="移除音频">移除</button></div>
+                </section>
+              </div>
+            </details>
+          </aside>
+        </main>
+
+        <section class="panel player" aria-label="播放控制">
+          <button id="play" type="button" aria-label="播放" title="播放／暂停（空格）"><span aria-hidden="true">▶</span><b>播放</b></button>
+          <div class="timeline">
+            <div class="times"><output id="current-time">00:00.00</output><output id="duration">00:00.00</output></div>
+            <div class="seek-track">
+              <input id="seek" type="range" min="0" max="1" step="0.001" value="0" aria-label="播放进度">
+              <div id="loop-rail">
+                <span id="loop-band" hidden></span>
+                <div id="loop-a" class="loop-marker" role="slider" tabindex="0" aria-label="循环起点 A" hidden>A</div>
+                <div id="loop-b" class="loop-marker" role="slider" tabindex="0" aria-label="循环终点 B" hidden>B</div>
+              </div>
+            </div>
+            <div class="loop-tools" role="group" aria-label="A/B 循环控制">
+              <button id="loop-toggle" type="button" aria-pressed="false">A/B 循环</button>
+              <button id="set-loop-a" type="button" aria-label="将 A 设为当前进度" title="将 A 设为当前进度">A <span id="loop-a-time">设定</span></button>
+              <button id="set-loop-b" type="button" aria-label="将 B 设为当前进度" title="将 B 设为当前进度">B <span id="loop-b-time">设定</span></button>
+            </div>
+          </div>
+          <div class="rates" aria-label="播放速度">${rates.map(rate => `<button type="button" data-rate="${rate}" aria-pressed="${rate === 1}">${rate === 1 ? '1.0' : rate}×</button>`).join('')}</div>
+          <div class="combo"><output id="combo">0</output><span>连击</span></div>
+        </section>
+
+        <footer><span id="status" role="status">内置 Demo 已就绪</span><span class="drop-hint">可拖入 SSC / SM / JSON、音频、VRM</span></footer>
+      </div>
+      <div id="drop-overlay" hidden><strong>松开以加载文件</strong><span>SSC / SM / JSON · MP3 / OGG / WAV · VRM</span></div>
+      <dialog id="recent-dialog" aria-labelledby="recent-heading">
+        <header><h2 id="recent-heading">最近导入</h2><button class="tool" type="button" id="recent-close">关闭</button></header>
+        <div id="recent-list"></div>
+      </dialog>
+      <dialog id="ssc-dialog" aria-labelledby="ssc-heading">
+        <form id="ssc-form">
+          <header><h2 id="ssc-heading">选择 SSC 难度</h2><p id="ssc-song"></p></header>
+          <div id="ssc-choices" role="group" aria-label="可用谱面"></div>
+          <div class="ssc-actions">
+            <button type="button" class="tool" id="ssc-cancel">取消</button>
+            <button type="submit" class="tool primary">载入并播放</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog id="foot-dialog" aria-labelledby="foot-heading">
+        <header><div><h2 id="foot-heading">编辑脚法</h2><p id="foot-context"></p></div><button id="foot-close" class="tool" type="button">完成</button></header>
+        <div class="foot-nav"><button id="foot-prev" class="tool" type="button" aria-label="上一页">‹</button><output id="foot-page"></output><button id="foot-next" class="tool" type="button" aria-label="下一页">›</button><button id="foot-follow" class="tool" type="button">定位播放头</button></div>
+        <div id="foot-rows"></div>
+        <footer><span>导出当前难度与脚法</span><button id="foot-export" class="tool primary" type="button">导出 JSON</button></footer>
+      </dialog>
+    `;
+    this.stage = byId(root, 'stage');
+    this.highway = byId(root, 'highway');
+    this.slider = byId(root, 'seek');
+    this.loopControls = new LoopControls(root, callbacks.setLoopPoint, callbacks.toggleLoop, stamp);
+    this.footEditor = new FootEditor(root, stamp, callbacks.time, callbacks.seek, callbacks.editFootwork, callbacks.exportFootwork);
+    this.playButton = byId(root, 'play');
+    this.status = byId(root, 'status');
+    this.mode = byId(root, 'mode');
+    this.preview = byId(root, 'preview');
+    this.rig = byId(root, 'rig');
+    this.clock = byId(root, 'current-time');
+    this.duration = byId(root, 'duration');
+    this.combo = byId(root, 'combo');
+    this.padButtons = byId(root, 'pad-buttons');
+    this.loadVrm = byId(root, 'open-vrm');
+    this.audioStatus = byId(root, 'audio-status');
+    this.sscDialog = byId(root, 'ssc-dialog');
+    this.sscForm = byId(root, 'ssc-form');
+    this.sscDifficulty = byId(root, 'ssc-difficulty');
+    this.sscDifficultyControl = byId(root, 'ssc-difficulty-control');
+    this.sscForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const choice = new FormData(this.sscForm).get('ssc-choice');
+      if (typeof choice === 'string') this.finishSscChoice(Number(choice));
+    });
+    this.sscDialog.addEventListener('cancel', event => {
+      event.preventDefault();
+      this.cancelSscChoice();
+    });
+    byId(root, 'ssc-cancel').addEventListener('click', () => this.cancelSscChoice());
+    if (window.matchMedia('(max-width: 760px)').matches) this.root.querySelector('details')!.open = false;
+    this.bindControls(tuning, display.arcadeSide);
+    this.bindDrop();
+  }
+
+  private bindControls(tuning: Tuning, initialSide: ArcadeSide): void {
+    byId(this.root, 'open-recent').addEventListener('click', () => { void this.showRecent(); });
+    byId(this.root, 'recent-close').addEventListener('click', () => byId<HTMLDialogElement>(this.root, 'recent-dialog').close());
+    for (const type of ['chart', 'audio', 'vrm']) {
+      const input = byId<HTMLInputElement>(this.root, `file-${type}`);
+      byId(this.root, `open-${type}`).addEventListener('click', () => input.click());
+      input.addEventListener('change', () => {
+        if (input.files?.length) this.callbacks.files(Array.from(input.files));
+        input.value = '';
+      });
+    }
+    this.mode.addEventListener('change', () => this.callbacks.mode(this.mode.value as Mode));
+    this.preview.addEventListener('change', () => this.callbacks.preview(this.preview.value as Preview));
+    const palette = byId<HTMLSelectElement>(this.root, 'arrow-palette');
+    palette.addEventListener('change', () => this.callbacks.palette(palette.value as ArrowPalette));
+    const arcadeSide = byId<HTMLSelectElement>(this.root, 'arcade-side');
+    arcadeSide.value = initialSide;
+    arcadeSide.addEventListener('change', () => this.callbacks.arcadeSide(arcadeSide.value as ArcadeSide));
+    const arcade = byId<HTMLButtonElement>(this.root, 'toggle-arcade');
+    arcade.addEventListener('click', () => {
+      const enabled = arcade.getAttribute('aria-pressed') !== 'true';
+      arcade.setAttribute('aria-pressed', String(enabled));
+      this.callbacks.showArcade(enabled);
+    });
+    const readKnob = (id: string, format: (value: number) => string, apply: (value: number) => void) => {
+      const input = byId<HTMLInputElement>(this.root, id);
+      input.addEventListener('input', () => {
+        const value = input.valueAsNumber;
+        this.syncKnob(id, value, format);
+        apply(value);
+      });
+    };
+    const speedText = (speed: number) => `${speed.toFixed(2).replace(/0$/, '')}×`;
+    readKnob('scroll-rate', speedText, this.callbacks.scrollRate);
+    readKnob('arcade-scroll-rate', speedText, this.callbacks.arcadeScrollRate);
+    for (const id of ['scroll-rate', 'arcade-scroll-rate']) {
+      this.syncKnob(id, byId<HTMLInputElement>(this.root, id).valueAsNumber, speedText);
+    }
+    readKnob('arm-abduction', value => `${value}°`, value => this.callbacks.armTuning('abduction', value));
+    readKnob('wrist-tilt', value => `${value}°`, value => this.callbacks.armTuning('wristTilt', value));
+    const percent = (value: number) => `${Math.round(value * 100)}%`;
+    readKnob('e5-center-scale', percent, this.callbacks.e5CenterScale);
+    this.syncKnob('e5-center-scale', byId<HTMLInputElement>(this.root, 'e5-center-scale').valueAsNumber, percent);
+    this.sscDifficulty.addEventListener('change', () => this.callbacks.difficulty(Number(this.sscDifficulty.value)));
+    this.rig.addEventListener('change', () => this.callbacks.character(this.rig.value as AvatarSelection));
+    this.playButton.addEventListener('click', this.callbacks.play);
+    byId(this.root, 'reset-camera').addEventListener('click', this.callbacks.resetCamera);
+    byId(this.root, 'reset-demo').addEventListener('click', this.callbacks.demo);
+    byId(this.root, 'clear-audio').addEventListener('click', this.callbacks.clearAudio);
+
+    for (const button of this.root.querySelectorAll<HTMLButtonElement>('button[data-rate]')) {
+      button.addEventListener('click', () => {
+        const rate = Number(button.dataset.rate) as Speed;
+        this.callbacks.rate(rate);
+        this.setRate(rate);
+      });
+    }
+
+    this.slider.addEventListener('input', () => this.callbacks.seek(this.slider.valueAsNumber));
+    this.slider.addEventListener('pointerdown', () => {
+      this.scrubbing = true;
+      this.callbacks.scrub(true);
+    });
+    const finishScrub = () => {
+      if (!this.scrubbing) return;
+      this.scrubbing = false;
+      this.callbacks.scrub(false);
+    };
+    window.addEventListener('pointerup', finishScrub);
+    window.addEventListener('pointercancel', finishScrub);
+    this.slider.addEventListener('change', finishScrub);
+    window.addEventListener('keydown', event => {
+      if (event.code === 'Space' && !event.repeat && !(event.target instanceof HTMLElement
+        && event.target.closest('button, input, select, summary, textarea, a, [contenteditable], [role="slider"]'))) {
+        event.preventDefault();
+        this.callbacks.play();
+      }
+    });
+
+    const knobs = [
+      { key: 'lift', label: '抬脚高度', max: 0.42, step: 0.01, format: (v: number) => `${Math.round(v * 100)} cm` },
+      { key: 'smoothing', label: '重心平滑', max: 1, step: 0.01, format: (v: number) => `${Math.round(v * 100)}%` },
+      { key: 'twist', label: '扭胯幅度', max: 1.3, step: 0.01, format: (v: number) => `${Math.round(v * 100)}%` },
+    ] as const;
+    const field = byId(this.root, 'tuning');
+    for (const { key, label, max, step, format } of knobs) {
+      const wrapper = document.createElement('label');
+      wrapper.innerHTML = `<span>${label}<output>${format(tuning[key])}</output></span>`;
+      const input = document.createElement('input');
+      input.type = 'range';
+      input.min = '0';
+      input.max = String(max);
+      input.step = String(step);
+      input.value = String(tuning[key]);
+      input.setAttribute('aria-label', label);
+      const change = () => {
+        tuning[key] = input.valueAsNumber;
+        wrapper.querySelector('output')!.textContent = format(tuning[key]);
+        input.style.setProperty('--progress', `${tuning[key] / max * 100}%`);
+      };
+      change();
+      input.addEventListener('input', change);
+      wrapper.append(input);
+      field.append(wrapper);
+    }
+  }
+
+  private syncKnob(id: string, value: number, format: (value: number) => string): void {
+    const input = byId<HTMLInputElement>(this.root, id);
+    input.valueAsNumber = value;
+    const output = input.parentElement!.querySelector('output')!;
+    output.value = format(input.valueAsNumber);
+    input.setAttribute('aria-valuetext', output.value);
+    const min = Number(input.min);
+    input.style.setProperty('--progress', `${(input.valueAsNumber - min) / (Number(input.max) - min) * 100}%`);
+  }
+
+  setArmTuning(values: RelaxedArmTuning): void {
+    this.syncKnob('arm-abduction', values.abduction, value => `${value}°`);
+    this.syncKnob('wrist-tilt', values.wristTilt, value => `${value}°`);
+  }
+
+  private async showRecent(): Promise<void> {
+    const dialog = byId<HTMLDialogElement>(this.root, 'recent-dialog');
+    const list = byId(this.root, 'recent-list');
+    list.textContent = '正在读取…';
+    dialog.showModal();
+    const recent = await this.callbacks.recentImports();
+    if (!dialog.open) return;
+    if (!recent.length) {
+      list.textContent = '还没有保存的谱面。';
+      return;
+    }
+    const rows = recent.map(song => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'recent-song';
+      const title = document.createElement('strong');
+      title.textContent = song.title;
+      const detail = document.createElement('span');
+      detail.textContent = [song.difficulty, song.time === undefined ? undefined : stamp(song.time), song.audio ?? '未配音频']
+        .filter(Boolean).join(' · ');
+      button.append(title, detail);
+      button.addEventListener('click', () => {
+        dialog.close();
+        this.callbacks.openRecent(song.id);
+      });
+      return button;
+    });
+    list.replaceChildren(...rows);
+  }
+
+  private bindDrop(): void {
+    const overlay = byId(this.root, 'drop-overlay');
+    let depth = 0;
+    const isFile = (event: DragEvent) => event.dataTransfer?.types.includes('Files');
+    window.addEventListener('dragenter', event => {
+      if (!isFile(event)) return;
+      event.preventDefault();
+      depth++;
+      overlay.hidden = false;
+    });
+    window.addEventListener('dragover', event => {
+      if (!isFile(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    });
+    window.addEventListener('dragleave', event => {
+      if (!isFile(event)) return;
+      depth = Math.max(0, depth - 1);
+      overlay.hidden = depth === 0;
+    });
+    window.addEventListener('drop', event => {
+      if (!isFile(event)) return;
+      event.preventDefault();
+      overlay.hidden = true;
+      depth = 0;
+      this.callbacks.files(Array.from(event.dataTransfer?.files ?? []));
+    });
+  }
+
+  chooseSscChart(title: string, choices: readonly SscDifficulty[], format = 'SSC'): Promise<number | undefined> {
+    byId(this.root, 'ssc-heading').textContent = `选择 ${format} 难度`;
+    byId(this.root, 'ssc-song').textContent = title;
+    const options = byId(this.root, 'ssc-choices');
+    options.replaceChildren();
+    for (const [index, difficulty] of choices.entries()) {
+      const option = document.createElement('label');
+      option.className = 'ssc-choice';
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = 'ssc-choice';
+      radio.value = String(index);
+      radio.checked = index === 0;
+      const level = document.createElement('strong');
+      level.textContent = difficulty.level;
+      const detail = document.createElement('span');
+      const mode = difficulty.mode === 'single' ? 'Single · 5 键' : 'Double · 10 键';
+      detail.textContent = [mode, difficulty.name].filter(Boolean).join(' · ');
+      option.append(radio, level, detail);
+      options.append(option);
+    }
+    // Focus the preselected difficulty so the arrow keys work immediately.
+    return new Promise(resolve => {
+      this.sscSelection = resolve;
+      this.sscDialog.showModal();
+      options.querySelector<HTMLInputElement>('input:checked')?.focus();
+    });
+  }
+
+  cancelSscChoice(): void {
+    this.finishSscChoice();
+  }
+
+  private finishSscChoice(index?: number): void {
+    const selected = this.sscSelection;
+    this.sscSelection = undefined;
+    if (!selected) return;
+    this.sscDialog.close();
+    selected(index);
+  }
+
+  setSscDifficulty(choices?: readonly SscDifficulty[], index = 0, format = 'SSC'): void {
+    this.sscDifficultyControl.hidden = !choices;
+    this.sscDifficulty.setAttribute('aria-label', `${format} 难度`);
+    if (choices !== this.sscDifficulties) {
+      this.sscDifficulties = choices;
+      const options = choices?.map((difficulty, index) => {
+        const label = [difficulty.level, difficulty.name].filter(Boolean).join(' · ');
+        return new Option(label, String(index));
+      });
+      this.sscDifficulty.replaceChildren(...(options ?? []));
+      this.sscDifficulty.disabled = (choices?.length ?? 0) < 2;
+    }
+    if (choices) this.sscDifficulty.value = String(index);
+  }
+
+  setMode(mode: Mode): void {
+    this.mode.value = mode;
+  }
+
+  setRate(rate: Speed): void {
+    for (const item of this.root.querySelectorAll<HTMLButtonElement>('button[data-rate]')) {
+      item.setAttribute('aria-pressed', String(Number(item.dataset.rate) === rate));
+    }
+  }
+
+  setFootwork(chart: Chart, preview: Preview): void {
+    this.footEditor.setChart(chart, preview);
+  }
+
+  setFootworkSource(source: 'existing' | 'loading' | 'model' | 'fallback', error?: string): void {
+    const element = byId(this.root, 'chart-meta');
+    element.dataset.footwork = source;
+    const exportButton = byId<HTMLButtonElement>(this.root, 'foot-export');
+    exportButton.disabled = source === 'loading';
+    exportButton.title = source === 'loading' ? '正在推断脚法…' : '';
+    element.title = {
+      existing: '', loading: '正在用 SM 分析模型推断脚法…', model: '脚法来自 SM 分析的上下文模型，手动锁定优先。',
+      fallback: `${error ?? ''} 当前采用基础脚法。`,
+    }[source];
+  }
+
+  setChart(chart: Chart, demo: boolean, preview: Preview): void {
+    this.setMode(chart.mode);
+    this.preview.value = preview;
+    byId<HTMLFieldSetElement>(this.root, 'e5-tuning').disabled = preview !== 'e5';
+    byId(this.root, 'chart-title').textContent = chart.title;
+    byId(this.root, 'chart-meta').textContent = [demo ? 'DEMO' : chart.difficulty, `${chart.bpm} BPM`, `${chart.notes.length} 音符`].filter(Boolean).join(' · ');
+    byId(this.root, 'stage-mode').textContent = preview === 'e5'
+      ? (chart.mode === 'single' ? 'E舞成名 / 单板' : 'E舞成名 / 双板')
+      : (chart.mode === 'single' ? 'SINGLE / 5 KEYS' : 'DOUBLE / 10 KEYS');
+    const demoButton = byId(this.root, 'reset-demo');
+    demoButton.firstChild!.textContent = preview === 'e5' ? '载入封键示范 ' : '载入内置 Demo ';
+    const names = preview === 'e5' ? ['左后', '左前', '中心', '右前', '右后'] : PAD_NAMES;
+    this.padButtons.replaceChildren();
+    this.debugButtons.length = 0;
+    const count = chart.mode === 'single' ? 5 : 10;
+    for (let start = 0; start < count; start += 5) {
+      const group = document.createElement('div');
+      group.className = 'pad-grid';
+      if (count === 10) {
+        const label = document.createElement('span');
+        label.className = 'deck-label';
+        label.textContent = start ? 'P2' : 'P1';
+        group.prepend(label);
+      }
+      for (let i = 0; i < 5; i++) {
+        const button = document.createElement('button');
+        const index = start + i;
+        button.type = 'button';
+        button.textContent = ARROWS[i];
+        button.setAttribute('aria-label', `${count === 10 ? (start ? 'P2 ' : 'P1 ') : ''}${names[i]}踏板`);
+        button.setAttribute('aria-pressed', 'false');
+        button.addEventListener('click', () => this.callbacks.pad(index));
+        this.debugButtons.push(button);
+        group.append(button);
+      }
+      this.padButtons.append(group);
+    }
+  }
+
+  setPad(index: number, active: boolean): void {
+    this.debugButtons[index]?.setAttribute('aria-pressed', String(active));
+  }
+
+  setVrm(selection: AvatarSelection, filename?: string): void {
+    this.setLocalAvatar(filename);
+    this.rig.value = selection;
+  }
+
+  setLocalAvatar(filename?: string): void {
+    this.rig.options[1].disabled = !filename;
+    this.loadVrm.title = filename ?? '导入本地 VRM';
+  }
+
+  setAudio(filename?: string): void {
+    this.audioStatus.textContent = filename ?? '内部时钟';
+    this.audioStatus.title = filename ?? '未加载音频';
+    byId(this.root, 'clear-audio').hidden = !filename;
+  }
+
+  message(message: string, error = false): void {
+    this.status.textContent = message;
+    this.status.classList.toggle('error', error);
+  }
+
+  stageError(message: string): void {
+    const element = byId(this.root, 'stage-error');
+    element.hidden = false;
+    element.textContent = message;
+  }
+
+  render(time: number, start: number, end: number, count: number, playing: boolean, loop: LoopSelection): void {
+    if (playing !== this.wasPlaying) {
+      this.wasPlaying = playing;
+      this.playButton.innerHTML = playing ? '<span aria-hidden="true">Ⅱ</span><b>暂停</b>' : '<span aria-hidden="true">▶</span><b>播放</b>';
+      this.playButton.setAttribute('aria-label', playing ? '暂停' : '播放');
+    }
+    this.clock.textContent = stamp(time);
+    this.duration.textContent = stamp(end);
+    this.combo.textContent = String(count);
+    this.slider.min = String(start);
+    this.slider.max = String(end);
+    if (!this.scrubbing) this.slider.value = String(time);
+    this.slider.setAttribute('aria-valuetext', stamp(time));
+    this.slider.style.setProperty('--progress', `${(time - start) / (end - start) * 100}%`);
+    this.loopControls.render(loop, start, end);
+  }
+}

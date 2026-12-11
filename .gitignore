@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.npm-cache/
+.verification/
+__pycache__/
+*.pyc
+
+# Local configuration and test media
+.env
+.env.*
+*.local
+*.vrm
+/src/engine/models/*.json
+/public/avatars/

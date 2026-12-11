@@ -1,0 +1,199 @@
+import type { Preview } from '../scene/layout';
+import { drawPanelArrow, LANE_COLORS } from '../scene/PanelArrow';
+import { upperBound } from '../engine/chart';
+import type { Chart, Foot, Note } from '../engine/chart';
+import { footContacts } from '../engine/footContacts';
+
+export const FOOT_COLORS: Record<Foot, string> = { L: '#62e7d6', R: '#ff8ca9' };
+export type ArrowPalette = 'keys' | 'feet';
+export type ArcadeSide = 'left' | 'right';
+
+export interface HighwaySettings {
+  palette: ArrowPalette;
+  scrollRate: number;
+  arcadeScrollRate: number;
+  arcadeSide: ArcadeSide;
+}
+
+interface HighwaySurface {
+  width: number;
+  height: number;
+  receptorY: number;
+  maxArrowRadius: number;
+  visibleSeconds: number;
+}
+
+type Hold = Extract<Note, { type: 'hold' }>;
+type Lane = { holds: Hold[]; latestEnd: number[] };
+type BracketCue = { time: number; end: number; a: number; b: number; foot: Foot };
+
+export class NoteHighway {
+  private readonly context: CanvasRenderingContext2D;
+  private lanes: Lane[] = [];
+  private brackets: BracketCue[] = [];
+  private bracketEnds: number[] = [];
+  constructor(private readonly canvas: HTMLCanvasElement, private chart: Chart,
+    private readonly settings: HighwaySettings, private readonly surface?: HighwaySurface) {
+    this.context = canvas.getContext('2d')!;
+    this.setChart(chart);
+  }
+
+  setChart(chart: Chart, preview: Preview = 'piu'): void {
+    this.chart = chart;
+    this.lanes = Array.from({ length: chart.mode === 'single' ? 5 : 10 }, () => ({ holds: [], latestEnd: [] }));
+    for (const note of chart.notes) {
+      if (note.type !== 'hold') continue;
+      const lane = this.lanes[note.pad];
+      lane.holds.push(note);
+      lane.latestEnd.push(Math.max(note.endTime, lane.latestEnd.at(-1) ?? -Infinity));
+    }
+    this.brackets = [];
+    for (const foot of ['L', 'R'] as const) {
+      let previous: BracketCue | undefined;
+      for (const event of footContacts(chart.notes.filter(note => note.foot === foot), preview)) {
+        if (previous && (previous.a !== event.pair?.[0] || previous.b !== event.pair?.[1])) {
+          previous.end = Math.min(previous.end, event.time);
+        }
+        if (!event.pair || event.pairEnd === undefined) continue;
+        const [a, b] = event.pair;
+        if (previous && previous.a === a && previous.b === b && event.time <= previous.end) {
+          previous.end = Math.max(previous.end, event.pairEnd);
+        } else {
+          previous = { time: event.time, end: event.pairEnd, a, b, foot };
+          this.brackets.push(previous);
+        }
+      }
+    }
+    this.brackets.sort((a, b) => a.time - b.time);
+    let end = -Infinity;
+    this.bracketEnds = this.brackets.map(bracket => end = Math.max(end, bracket.end));
+  }
+
+  render(time: number, active: readonly boolean[]): void {
+    const width = this.surface?.width ?? this.canvas.clientWidth;
+    const height = this.surface?.height ?? this.canvas.clientHeight;
+    if (!width || !height) return;
+    const dpr = this.surface ? 1 : Math.min(2, window.devicePixelRatio || 1);
+    const pixelWidth = Math.round(width * dpr);
+    const pixelHeight = Math.round(height * dpr);
+    if (this.canvas.width !== pixelWidth || this.canvas.height !== pixelHeight) {
+      this.canvas.width = pixelWidth;
+      this.canvas.height = pixelHeight;
+    }
+    const ctx = this.context;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    const lanes = this.lanes.length;
+    const lane = (width - 16) / lanes;
+    const size = Math.min(this.surface?.maxArrowRadius ?? 16, lane * 0.34);
+    const keyColors = this.settings.palette === 'keys';
+    const receptor = this.surface?.receptorY ?? 44;
+    const center = (pad: number) => 8 + (pad + 0.5) * lane;
+    const scrollDistance = height - receptor;
+    const scale = this.surface
+      ? scrollDistance / this.surface.visibleSeconds * this.settings.arcadeScrollRate
+      : Math.min(scrollDistance / 2.15, 145) * this.settings.scrollRate;
+    const visibleSeconds = scrollDistance / scale;
+    const y = (t: number) => receptor + (t - time) * scale;
+
+    for (let i = 0; i < lanes; i++) {
+      ctx.fillStyle = active[i] ? (keyColors ? LANE_COLORS[i % 5] : '#c1b4ff') + '1c'
+        : i % 2 === 0 ? '#c1b4ff0a' : '#c1b4ff04';
+      ctx.fillRect(center(i) - lane / 2, 0, lane, height);
+      ctx.fillStyle = '#b5a6ed17';
+      ctx.fillRect(center(i) - lane / 2, 0, 1, height);
+    }
+    if (lanes === 10) {
+      ctx.fillStyle = '#b19ae16b';
+      ctx.fillRect(center(5) - lane / 2, 0, 1, height);
+    }
+
+    const beat = 60 / this.chart.bpm;
+    const grid = beat * Math.max(1, Math.ceil(18 / (beat * scale)));
+    const first = Math.ceil(time / grid) * grid;
+    // The small offset also keeps the loop finite for extremely large timestamps.
+    for (let i = 0; i < 48 && i * grid <= visibleSeconds; i++) {
+      const at = y(first + i * grid);
+      ctx.fillStyle = '#d2c0ff15';
+      ctx.fillRect(8, at, width - 16, 1);
+    }
+
+    const from = time - 0.104;
+    const to = time + visibleSeconds + size * 1.4 / scale;
+    for (let pad = 0; pad < lanes; pad++) {
+      const { holds, latestEnd } = this.lanes[pad];
+      const stop = upperBound(holds, to, note => note.time);
+      for (let i = upperBound(latestEnd, from, end => end); i < stop; i++) {
+        const note = holds[i];
+        if (note.endTime < from) continue;
+        const top = Math.max(receptor, y(note.time));
+        const bottom = Math.min(height + size, y(note.endTime));
+        if (bottom < top) continue;
+        const x = center(pad);
+        ctx.fillStyle = (keyColors ? LANE_COLORS[note.pad % 5] : FOOT_COLORS[note.foot]) + '63';
+        ctx.fillRect(x - size * 0.38, top, size * 0.76, bottom - top);
+        ctx.fillStyle = FOOT_COLORS[note.foot] + 'be';
+        ctx.fillRect(x - size * 0.38, top, size * 0.11, bottom - top);
+        ctx.fillRect(x - size * 0.48, bottom - 2, size * 0.96, 3);
+      }
+    }
+
+    ctx.fillStyle = '#b196ff79';
+    ctx.fillRect(8, receptor, width - 16, 1);
+    for (let pad = 0; pad < lanes; pad++) {
+      const color = keyColors ? LANE_COLORS[pad % 5] : '#baacd4';
+      drawPanelArrow(ctx, pad, center(pad), receptor, size, color, active[pad] ? 'flash' : 'socket');
+    }
+
+    const notes = this.chart.notes;
+    const stop = upperBound(notes, to, note => note.time);
+    const bracketEnd = upperBound(this.brackets, to, bracket => bracket.time);
+    for (let i = upperBound(this.bracketEnds, time, end => end); i < bracketEnd; i++) {
+      const bracket = this.brackets[i];
+      if (bracket.end <= time) continue;
+      const at = Math.max(receptor, y(bracket.time));
+      const below = at + size * 1.15 + 2;
+      const a = center(bracket.a);
+      const b = center(bracket.b);
+      ctx.strokeStyle = FOOT_COLORS[bracket.foot] + '8c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(a, at);
+      ctx.lineTo(a, below);
+      ctx.lineTo(b, below);
+      ctx.lineTo(b, at);
+      ctx.stroke();
+    }
+    for (let i = upperBound(notes, from, note => note.time); i < stop; i++) {
+      const note = notes[i];
+      const position = Math.max(receptor, y(note.time));
+      const x = center(note.pad);
+      drawPanelArrow(ctx, note.pad, x, position, size, keyColors ? LANE_COLORS[note.pad % 5] : FOOT_COLORS[note.foot], 'note');
+      if (keyColors) this.footMark(note.foot, x, position + size * 0.91, size);
+    }
+  }
+
+  private footMark(foot: Foot, x: number, y: number, size: number): void {
+    const ctx = this.context;
+    ctx.fillStyle = FOOT_COLORS[foot];
+    if (size < 9) {
+      ctx.beginPath();
+      ctx.arc(x, y + 1, Math.max(1.2, size * 0.19), 0, Math.PI * 2);
+      ctx.fill();
+      return;
+    }
+    const height = Math.max(9, size * 0.52);
+    const width = height * 1.03;
+    ctx.beginPath();
+    ctx.roundRect(x - width / 2, y - height / 2, width, height, 2);
+    ctx.fill();
+    ctx.strokeStyle = '#0c1221';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#162130';
+    ctx.font = `bold ${height * 0.77}px Consolas, monospace`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(foot, x, y + 0.35);
+  }
+}

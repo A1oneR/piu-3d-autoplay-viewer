@@ -155,6 +155,10 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     highwaySettings.arcadeSide = side;
     rememberPreferences({ arcadeSide: side });
   },
+  arcadeDistance: distance => {
+    stage?.setDisplayDistance(distance);
+    rememberPreferences({ arcadeDistance: distance });
+  },
   armTuning: (key, value) => {
     arms[avatarSelection][key] = value;
     if (avatarSelection in builtinAvatars) savePreferences(preferences);
@@ -181,12 +185,13 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     manualPads[index] = !manualPads[index];
     ui.setPad(index, manualPads[index]);
   },
-}, { ...highwaySettings, e5CenterScale: preferences.e5CenterScale });
+}, { ...highwaySettings, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
 ui.setArmTuning(arms.default);
 const highway = new NoteHighway(ui.highway, charts.single, highwaySettings);
 
 try {
   stage = new Stage(ui.stage, highwaySettings);
+  stage.setDisplayDistance(preferences.arcadeDistance);
   stage.setE5CenterScale(appliedCenterScale);
   stage.scene.add(character.object);
 } catch (error) {

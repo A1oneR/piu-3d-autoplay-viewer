@@ -6,7 +6,7 @@ import type { LoopPoint, LoopSelection } from '../engine/LoopRange';
 import type { Tuning } from '../character/MotionController';
 import { builtinAvatars, hasBuiltinAvatar, relaxedArmLimit } from '../character/avatars';
 import type { AvatarSelection, RelaxedArmTuning } from '../character/avatars';
-import { ARROWS, PAD_NAMES, e5CenterRange } from '../scene/layout';
+import { ARROWS, PAD_NAMES, arcadeDistanceRange, e5CenterRange } from '../scene/layout';
 import type { Mode, Preview } from '../scene/layout';
 import { LoopControls } from './LoopControls';
 import { FootEditor } from './FootEditor';
@@ -34,6 +34,7 @@ type Callbacks = {
   scrollRate: (value: number) => void;
   arcadeScrollRate: (value: number) => void;
   arcadeSide: (value: ArcadeSide) => void;
+  arcadeDistance: (value: number) => void;
   armTuning: (key: keyof RelaxedArmTuning, value: number) => void;
   e5CenterScale: (value: number) => void;
   showArcade: (value: boolean) => void;
@@ -88,7 +89,7 @@ export class ViewerUI {
   private scrubbing = false;
 
   constructor(private readonly root: HTMLElement, tuning: Tuning, private readonly callbacks: Callbacks,
-    display: Pick<HighwaySettings, 'arcadeSide' | 'scrollRate' | 'arcadeScrollRate'> & { e5CenterScale: number }) {
+    display: Pick<HighwaySettings, 'arcadeSide' | 'scrollRate' | 'arcadeScrollRate'> & { arcadeDistance: number; e5CenterScale: number }) {
     root.innerHTML = `
       <div class="app-shell">
         <header class="topbar">
@@ -145,7 +146,9 @@ export class ViewerUI {
             <details open>
               <summary><h2>动作调校</h2><span aria-hidden="true"></span></summary>
               <div class="debug-body">
-                <div class="tuning" id="tuning"></div>
+                <div class="tuning" id="tuning">
+                  <label title="以踏板中心为基准"><span>街机屏距离<output></output></span><input type="range" id="arcade-distance" aria-label="街机屏距离" min="${arcadeDistanceRange.min}" max="${arcadeDistanceRange.max}" step="0.01" value="${display.arcadeDistance}"></label>
+                </div>
                 <fieldset class="tuning e5-tuning" id="e5-tuning" disabled>
                   <legend>E舞</legend>
                   <label><span>手臂外展<output></output></span><input type="range" id="arm-abduction" min="0" max="${relaxedArmLimit.abduction}" step="0.5"></label>
@@ -288,6 +291,9 @@ export class ViewerUI {
     for (const id of ['scroll-rate', 'arcade-scroll-rate']) {
       this.syncKnob(id, byId<HTMLInputElement>(this.root, id).valueAsNumber, speedText);
     }
+    const distanceText = (value: number) => `${value.toFixed(2)} m`;
+    readKnob('arcade-distance', distanceText, this.callbacks.arcadeDistance);
+    this.syncKnob('arcade-distance', byId<HTMLInputElement>(this.root, 'arcade-distance').valueAsNumber, distanceText);
     readKnob('arm-abduction', value => `${value}°`, value => this.callbacks.armTuning('abduction', value));
     readKnob('wrist-tilt', value => `${value}°`, value => this.callbacks.armTuning('wristTilt', value));
     const percent = (value: number) => `${Math.round(value * 100)}%`;

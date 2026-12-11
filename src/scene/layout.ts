@@ -7,6 +7,7 @@ export const PAD_TOP = 0.16;
 export const PAD_PITCH = 0.34;
 export const PIU_PANEL_WIDTH = 0.32;
 export const DECK_SPACING = PAD_PITCH * 3 + 0.045;
+export const arcadeDistanceRange = { min: 0.90, max: 2.20, initial: 1.22 };
 export const ARROWS = ['↙', '↖', '◆', '↗', '↘'] as const;
 export const PAD_NAMES = ['左下', '左上', '中心', '右上', '右下'] as const;
 export const PAD_COLORS = [0x6e91ff, 0xf3678d, 0xd6a8ff, 0xf3678d, 0x6e91ff] as const;

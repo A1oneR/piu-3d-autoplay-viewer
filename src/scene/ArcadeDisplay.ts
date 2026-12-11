@@ -2,12 +2,13 @@ import { BoxGeometry, CanvasTexture, Group, LinearFilter, Mesh, MeshBasicMateria
 import type { Chart } from '../engine/chart';
 import { NoteHighway } from '../ui/NoteHighway';
 import type { ArcadeSide, ArrowPalette, HighwaySettings } from '../ui/NoteHighway';
+import { arcadeDistanceRange } from './layout';
 import type { Preview } from './layout';
 
 const width = 640;
 const height = 496;
 const hudHeight = 32;
-const field = { width: 212, height: height - 2 * hudHeight, receptorY: 28, maxArrowRadius: 16, visibleSeconds: 4.8 };
+const fieldWidths = { single: 212, double: width * 0.75 };
 const fieldInset = 28;
 const screenWidth = 1.42;
 const screenHeight = screenWidth * height / width;
@@ -16,6 +17,7 @@ export class ArcadeDisplay {
   readonly object = new Group();
   private readonly screen = document.createElement('canvas');
   private readonly playfield = document.createElement('canvas');
+  private readonly field = { width: fieldWidths.single, height: height - 2 * hudHeight, receptorY: 28, maxArrowRadius: 16, visibleSeconds: 4.8 };
   private readonly context = this.screen.getContext('2d')!;
   private readonly texture = new CanvasTexture(this.screen);
   private highway?: NoteHighway;
@@ -29,7 +31,7 @@ export class ArcadeDisplay {
 
   constructor(private readonly settings: HighwaySettings) {
     this.object.name = 'Arcade score display';
-    this.object.position.z = -1.22;
+    this.object.position.z = -arcadeDistanceRange.initial;
     this.screen.width = width;
     this.screen.height = height;
     this.texture.colorSpace = SRGBColorSpace;
@@ -59,7 +61,8 @@ export class ArcadeDisplay {
   setChart(chart: Chart, preview: Preview): void {
     this.chart = chart;
     this.preview = preview;
-    this.highway ??= new NoteHighway(this.playfield, chart, this.settings, field);
+    this.field.width = fieldWidths[chart.mode];
+    this.highway ??= new NoteHighway(this.playfield, chart, this.settings, this.field);
     this.highway.setChart(chart, preview);
     this.lastTime = NaN;
   }
@@ -78,11 +81,12 @@ export class ArcadeDisplay {
     this.lastSide = side;
     this.highway.render(time, active);
     const ctx = this.context;
-    const fieldX = side === 'center' ? (width - field.width) / 2 : side === 'left' ? fieldInset : width - fieldInset - field.width;
+    const { width: fieldWidth, height: fieldHeight } = this.field;
+    const fieldX = side === 'center' ? (width - fieldWidth) / 2 : side === 'left' ? fieldInset : width - fieldInset - fieldWidth;
     ctx.fillStyle = '#131622';
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#0b101c';
-    ctx.fillRect(fieldX, hudHeight, field.width, field.height);
+    ctx.fillRect(fieldX, hudHeight, fieldWidth, fieldHeight);
     ctx.drawImage(this.playfield, fieldX, hudHeight);
     ctx.fillStyle = '#222a4c';
     ctx.fillRect(0, 0, width, hudHeight);

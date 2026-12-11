@@ -8,7 +8,7 @@ import {
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   BAR_GRIPS, BAR_RADIUS, DECK_CENTERS, E5_DECK_CENTERS, E5_DECK_WIDTH, E5_PAD_TOP,
-  E5_PADS, PAD_COLORS, PAD_PITCH, PAD_POSITIONS, PAD_TOP, PIU_PANEL_WIDTH, e5PanelOutline,
+  E5_PADS, PAD_COLORS, PAD_PITCH, PAD_POSITIONS, PAD_TOP, PIU_PANEL_WIDTH, arcadeDistanceRange, e5PanelOutline,
 } from './layout';
 import type { Mode, Preview } from './layout';
 import type { Chart } from '../engine/chart';
@@ -257,8 +257,9 @@ export class Stage {
   resetCamera(): void {
     const scale = this.mode === 'single' ? 1.18 : 1.36;
     if (this.display.object.visible) {
-      this.controls.target.set(0, 1.02, -0.37);
-      this.camera.position.set(-3.1 * scale, 1.02 + 1.52 * scale, 3.32 * scale - 0.37);
+      const targetZ = -0.37 + this.displayFocusOffset();
+      this.controls.target.set(0, 1.02, targetZ);
+      this.camera.position.set(-3.1 * scale, 1.02 + 1.52 * scale, 3.32 * scale + targetZ);
     } else {
       this.controls.target.set(0, 0.89, 0);
       this.camera.position.set(-2.57 * scale, 0.89 + 1.52 * scale, -3.48 * scale);
@@ -268,8 +269,27 @@ export class Stage {
   }
 
   setDisplayVisible(visible: boolean): void {
+    const previousFocus = this.displayFocusOffset();
     this.display.object.visible = visible;
+    this.reframeDisplay(previousFocus);
+  }
+
+  setDisplayDistance(distance: number): void {
+    const previousFocus = this.displayFocusOffset();
+    this.display.object.position.z = -MathUtils.clamp(distance, arcadeDistanceRange.min, arcadeDistanceRange.max);
+    if (this.display.object.visible) this.reframeDisplay(previousFocus);
+  }
+
+  private displayFocusOffset(): number {
+    return this.display.object.visible ? (this.display.object.position.z + arcadeDistanceRange.initial) * 0.35 : 0;
+  }
+
+  private reframeDisplay(previousFocus: number): void {
+    const offset = this.displayFocusOffset() - previousFocus;
+    this.controls.target.z += offset;
+    this.camera.position.z += offset;
     this.fitCamera(this.container.clientWidth / Math.max(1, this.container.clientHeight));
+    this.controls.update();
   }
 
   setPadActive(padIndex: number, isActive: boolean): void {
@@ -300,7 +320,8 @@ export class Stage {
     this.camera.aspect = Math.max(0.1, aspect);
     const single = this.mode === 'single';
     const minimumAspect = this.display.object.visible ? (single ? 0.77 : 0.91) : (single ? 0.59 : 0.76);
-    this.camera.zoom = MathUtils.clamp(aspect / minimumAspect, 0.25, 1);
+    const addedDistance = this.display.object.visible ? Math.max(0, -this.display.object.position.z - arcadeDistanceRange.initial) : 0;
+    this.camera.zoom = Math.max(0.25, Math.min(1, aspect / minimumAspect) / (1 + addedDistance * 0.24));
     this.camera.updateProjectionMatrix();
   }
 }

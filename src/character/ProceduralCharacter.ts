@@ -116,7 +116,7 @@ export class ProceduralCharacter implements Character {
     this.rig = new KinematicRig({ hips, spine, head, leftLeg, rightLeg, leftArm, rightArm }, [sole, sole], undefined, relaxedArms);
   }
 
-  update(pose: BodyPose): void {
-    this.rig.update(pose);
+  update(pose: BodyPose, delta?: number): void {
+    this.rig.update(pose, delta);
   }
 }

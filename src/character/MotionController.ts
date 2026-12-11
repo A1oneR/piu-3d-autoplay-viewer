@@ -5,7 +5,7 @@ import type { Chart } from '../engine/chart';
 import type { FootSample } from './FootMotionPlanner';
 import { FootMotionPlanner } from './FootMotionPlanner';
 
-export const defaultTuning = { lift: 0.12, smoothing: 0.56, twist: 0.82 };
+export const defaultTuning = { lift: 0.11, smoothing: 1, twist: 1 };
 export type Tuning = typeof defaultTuning;
 
 export interface BodyPose {
@@ -16,10 +16,15 @@ export interface BodyPose {
   rightGrip: Vector3;
   leftFootYaw?: number;
   rightFootYaw?: number;
+  leftThighSwing: number;
+  rightThighSwing: number;
+  kneeSpread: number;
+  snap?: boolean;
   leftBracket: number;
   rightBracket: number;
   hasRail: boolean;
   separateRails: boolean;
+  resting: number;
   yaw: number;
   chestYaw: number;
   lean: number;
@@ -28,6 +33,15 @@ export interface BodyPose {
 }
 
 const vertical = new Vector3(0, 1, 0);
+const angleDelta = (from: number, to: number): number => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+
+function footSample(point = new Vector3()): FootSample {
+  return { point, stance: new Vector3(), travelYaw: 0, thighSwing: 0, support: 1, impact: 0, resting: 0, bracket: 0 };
+}
+
+function supportingYaw(width: number, depth: number): number {
+  return Math.atan2(-depth, 0.22 + Math.max(0, width) * 0.6);
+}
 
 function doubleGrip(grip: Vector3, desiredX: number, [min, max]: readonly [Vector3, Vector3]): void {
   const x = MathUtils.clamp(desiredX, min.x + BAR_RADIUS, max.x - BAR_RADIUS);
@@ -39,15 +53,18 @@ export class MotionController {
   readonly pose: BodyPose = {
     hip: new Vector3(), leftFoot: new Vector3(), rightFoot: new Vector3(),
     leftGrip: new Vector3(), rightGrip: new Vector3(), leftBracket: 0, rightBracket: 0, hasRail: true, yaw: 0, chestYaw: 0, lean: 0, armSwing: 0,
-    separateRails: false, armDrift: new Vector3(),
+    separateRails: false, resting: 0, armDrift: new Vector3(), leftThighSwing: 0, rightThighSwing: 0, kneeSpread: 0,
   };
-  private readonly left: FootSample = { point: this.pose.leftFoot, stance: new Vector3(), travelYaw: 0, support: 1, impact: 0, bracket: 0 };
-  private readonly right: FootSample = { point: this.pose.rightFoot, stance: new Vector3(), travelYaw: 0, support: 1, impact: 0, bracket: 0 };
+  private readonly left = footSample(this.pose.leftFoot);
+  private readonly right = footSample(this.pose.rightFoot);
+  private readonly aheadLeft = footSample();
+  private readonly aheadRight = footSample();
   private readonly armLag = new Vector3();
   private planner: FootMotionPlanner;
   private centerScale = 1;
   private snap = true;
   private yawTarget = 0;
+  private crossoverSide = 0;
 
   constructor(private chart: Chart, private preview: Preview = 'piu') {
     this.planner = new FootMotionPlanner(chart, preview, this.centerScale);
@@ -69,13 +86,17 @@ export class MotionController {
   reset(): void {
     this.snap = true;
     this.yawTarget = 0;
+    this.crossoverSide = 0;
   }
 
   sample(time: number, dt: number): BodyPose {
+    this.pose.snap = this.snap;
     this.planner.sample('L', time, this.tuning.lift, this.left);
     this.planner.sample('R', time, this.tuning.lift, this.right);
     this.pose.leftBracket = this.left.bracket;
     this.pose.rightBracket = this.right.bracket;
+    this.pose.leftThighSwing = this.left.thighSwing;
+    this.pose.rightThighSwing = this.right.thighSwing;
     const hasRail = this.pose.hasRail = this.preview === 'piu';
     const doubleRail = this.pose.separateRails = hasRail && this.chart.mode === 'double';
     const { leftFoot: l, rightFoot: r, hip, leftGrip, rightGrip } = this.pose;
@@ -90,42 +111,30 @@ export class MotionController {
     const x = doubleRail ? MathUtils.lerp(weightCenter, MathUtils.clamp(weightCenter, -0.37, 0.37), 0.77) : weightCenter;
     const weightedDepth = MathUtils.lerp(l.z, r.z, ratio);
     const z = hasRail ? MathUtils.clamp(weightedDepth * 0.39 + 0.17, 0.037, 0.30) : weightedDepth * 0.88 - 0.025;
-    const y = (hasRail ? PAD_TOP : E5_PAD_TOP) + 0.89 - MathUtils.clamp((span - 0.34) * 0.19, 0, 0.31) - impact * 0.025;
+    const resting = this.pose.resting = Math.min(this.left.resting, this.right.resting);
+    const playingHeight = 0.89 - MathUtils.clamp((span - 0.34) * 0.19, 0, 0.31) - impact * 0.025;
+    const y = (hasRail ? PAD_TOP : E5_PAD_TOP) + MathUtils.lerp(playingHeight, 0.99, resting);
     hip.set(MathUtils.lerp(hip.x, x, follow), MathUtils.lerp(hip.y, y, follow), MathUtils.lerp(hip.z, z, follow));
 
     const dx = r.x - l.x;
     const dz = r.z - l.z;
     if (!hasRail) {
-      const width = this.right.stance.x - this.left.stance.x;
-      const depth = this.right.stance.z - this.left.stance.z;
-      const travel = this.left.travelYaw + this.right.travelYaw;
-      if (width < -0.045 && Math.abs(depth) < 0.065) {
-        // Keep turning to the same side through a crossover with both keys in the same row.
-        const direction = Math.abs(this.yawTarget) > 0.12 ? this.yawTarget : travel || -depth || 1;
-        this.yawTarget = Math.sign(direction) * 1.43;
-      } else {
-        const heading = Math.atan2(-depth, Math.max(0.085, width));
-        this.yawTarget = MathUtils.clamp(heading + travel * 0.24, -1.43, 1.43);
+      this.updateFreeHeading(time, dt);
+      this.pose.leftFootYaw = this.freeFootYaw(this.left, 1, dt, this.pose.leftFootYaw);
+      this.pose.rightFootYaw = this.freeFootYaw(this.right, -1, dt, this.pose.rightFootYaw);
+    } else {
+      this.pose.kneeSpread = 0;
+      // With nearly coincident Z, keep the preceding crossover side while holding the rail.
+      if (span > 0.035 && (dx >= 0 || Math.abs(dz) > 0.045 || this.snap)) {
+        this.yawTarget = MathUtils.clamp(-Math.atan2(dz, dx), -1.13, 1.13);
       }
-    } else if (span > 0.035) {
-      const heading = -Math.atan2(dz, dx);
-      // With nearly coincident Z, keep the preceding crossover side to avoid a 180° discontinuity.
-      if (dx >= 0 || Math.abs(dz) > 0.045 || this.snap) {
-        this.yawTarget = MathUtils.clamp(heading, -1.13, 1.13);
-      }
+      const twist = this.yawTarget * this.tuning.twist;
+      this.pose.yaw = MathUtils.lerp(this.pose.yaw, twist, follow);
+      this.pose.chestYaw = MathUtils.lerp(this.pose.chestYaw, twist * 0.42, follow);
+      this.pose.leftFootYaw = this.left.yaw;
+      this.pose.rightFootYaw = this.right.yaw;
     }
-    const twist = this.yawTarget * this.tuning.twist;
-    const chestTarget = twist * (hasRail ? 0.42 : 0.87);
-    const turnLimit = hasRail || this.snap ? Infinity : 8 * dt;
-    this.pose.yaw += MathUtils.clamp((twist - this.pose.yaw) * follow, -turnLimit, turnLimit);
-    this.pose.chestYaw += MathUtils.clamp((chestTarget - this.pose.chestYaw) * follow, -turnLimit, turnLimit);
-    const footTurn = this.pose.yaw * 0.84;
-    // At full bracket contact the planned toe-to-heel angle takes over completely.
-    this.pose.leftFootYaw = hasRail ? this.left.yaw : (this.left.yaw ?? 0)
-      + (footTurn + 0.14 + this.left.travelYaw * this.tuning.twist * 0.28) * (1 - this.left.bracket);
-    this.pose.rightFootYaw = hasRail ? this.right.yaw : (this.right.yaw ?? 0)
-      + (footTurn - 0.14 + this.right.travelYaw * this.tuning.twist * 0.28) * (1 - this.right.bracket);
-    const lean = hasRail ? 0.11 + Math.max(0, 0.1 - hip.z) * 0.35 : -0.10;
+    const lean = hasRail ? 0.11 + Math.max(0, 0.1 - hip.z) * 0.35 : MathUtils.lerp(-0.10, -0.035, resting);
     this.pose.lean = MathUtils.lerp(this.pose.lean, lean, follow);
     if (!hasRail) {
       this.updateFreeArms(dz, previousChestYaw, dt);
@@ -144,6 +153,72 @@ export class MotionController {
     return this.pose;
   }
 
+  private updateFreeHeading(time: number, dt: number): void {
+    const width = this.right.stance.x - this.left.stance.x;
+    const depth = this.right.stance.z - this.left.stance.z;
+    this.planner.sample('L', time + 0.12, this.tuning.lift, this.aheadLeft);
+    this.planner.sample('R', time + 0.12, this.tuning.lift, this.aheadRight);
+    const nextWidth = this.aheadRight.stance.x - this.aheadLeft.stance.x;
+    const nextDepth = this.aheadRight.stance.z - this.aheadLeft.stance.z;
+    const footWidth = this.right.point.x - this.left.point.x;
+    const footDepth = this.right.point.z - this.left.point.z;
+
+    const stable = Math.hypot(width, depth) > 0.11;
+    const nextStable = Math.hypot(nextWidth, nextDepth) > 0.13;
+    let heading = stable ? supportingYaw(width, depth) : this.yawTarget;
+    const upcoming = nextStable ? supportingYaw(nextWidth, nextDepth) : heading;
+    // A reversed pair can be almost level in depth and still needs a side turn to clear the knees.
+    const reversal = Math.max(-width, -footWidth);
+    const crossed = MathUtils.smoothstep(Math.max(reversal, -nextWidth * 0.82), 0.035, 0.30);
+    this.pose.kneeSpread = MathUtils.smoothstep(reversal, 0.02, 0.20);
+    if (crossed < 0.08) this.crossoverSide = 0;
+    if (crossed > 0.12 && !this.crossoverSide) {
+      const entering = nextWidth < Math.min(-0.05, width - 0.05);
+      const upcomingStagger = (nextDepth + this.aheadRight.point.z - this.aheadLeft.point.z) * 0.5;
+      // While entering a cross, the swing may not have cleared the support foot yet.
+      const stagger = entering && Math.abs(upcomingStagger) > 0.10 ? upcomingStagger
+        : footDepth * 0.6 + depth * 0.25 + nextDepth * 0.15;
+      const travel = this.left.thighSwing + this.right.thighSwing;
+      this.crossoverSide = Math.abs(stagger) > 0.045 ? -Math.sign(stagger)
+        : Math.sign(this.yawTarget || heading || travel) || 1;
+    }
+    // Release the turn before the moving foot passes behind its support on the way out.
+    const unwinding = MathUtils.smoothstep(nextWidth, -0.18, 0.10)
+      * MathUtils.smoothstep(nextDepth * this.crossoverSide, 0.04, 0.26);
+    heading = MathUtils.lerp(heading, upcoming, !stable && this.snap ? 1 : MathUtils.lerp(0.28, 0.70, unwinding));
+    this.yawTarget = heading;
+    const sideTurn = this.crossoverSide * (1.06 + 0.24 * Math.abs(Math.sin(heading)));
+    const accent = (this.left.travelYaw + this.right.travelYaw) * 0.16;
+    const turnWeight = crossed * (1 - unwinding);
+    const target = MathUtils.clamp(MathUtils.lerp(heading * 0.82 + accent, sideTurn, turnWeight) * this.tuning.twist, -1.32, 1.32);
+    const pose = this.pose;
+    const follow = this.snap ? 1 : 1 - Math.exp(-MathUtils.lerp(24, 16, this.tuning.smoothing) * dt);
+    const turn = angleDelta(pose.yaw, target);
+    const limit = 9.5 * dt;
+    pose.yaw = this.snap ? target : pose.yaw + MathUtils.clamp(turn * follow, -limit, limit);
+
+    const lead = MathUtils.clamp(turn * 0.20, -0.14, 0.14);
+    const chest = MathUtils.clamp(pose.yaw * MathUtils.lerp(0.70, 0.88, crossed) + lead, -1.16, 1.16);
+    pose.chestYaw = this.snap ? chest : pose.chestYaw + angleDelta(pose.chestYaw, chest) * follow;
+  }
+
+  private freeFootYaw(foot: FootSample, toeOut: number, dt: number, previous?: number): number {
+    const natural = this.pose.yaw + toeOut * 0.14 + foot.travelYaw * this.tuning.twist * 0.28;
+    let target = natural;
+    if (foot.yaw !== undefined && foot.bracket > 0) {
+      // A brace has two valid orientations. Pick the toe/heel assignment that continues the incoming pose.
+      const reference = this.snap ? natural : previous ?? natural;
+      const forward = angleDelta(natural, foot.yaw) * foot.bracket;
+      const reverse = angleDelta(natural, foot.yaw + Math.PI) * foot.bracket;
+      const forwardCost = Math.abs(angleDelta(reference, natural + forward)) + Math.abs(forward) * 0.12;
+      const reverseCost = Math.abs(angleDelta(reference, natural + reverse)) + Math.abs(reverse) * 0.12;
+      target += forwardCost <= reverseCost ? forward : reverse;
+    }
+    if (this.snap || previous === undefined) return target;
+    const limit = 14 * dt;
+    return previous + MathUtils.clamp(angleDelta(previous, target), -limit, limit);
+  }
+
   private updateFreeArms(footDepth: number, previousChestYaw: number, dt: number): void {
     const { hip, chestYaw, armDrift } = this.pose;
     const frequency = this.snap || dt <= 0 ? 0 : 1 / dt;
@@ -155,7 +230,7 @@ export class MotionController {
       MathUtils.lerp(armDrift.z, MathUtils.clamp(lag.z * 0.075, -0.082, 0.082), follow),
     );
     const swing = footDepth * 0.025 + (this.left.support - this.right.support) * 0.18
-      + (this.right.impact - this.left.impact) * 0.07 + (chestYaw - previousChestYaw) * frequency * 0.015;
+      + (this.right.impact - this.left.impact) * 0.07 + angleDelta(previousChestYaw, chestYaw) * frequency * 0.015;
     this.pose.armSwing = MathUtils.lerp(this.pose.armSwing, MathUtils.clamp(swing, -0.16, 0.16), follow);
   }
 }

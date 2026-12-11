@@ -164,7 +164,7 @@ export class VrmCharacterAdapter implements Character {
   }
 
   update(pose: BodyPose, delta: number): void {
-    this.rig.update(pose);
+    this.rig.update(pose, delta);
     this.applyFingerPose(pose.hasRail);
     this.vrm.update(delta);
   }

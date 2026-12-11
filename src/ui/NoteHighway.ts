@@ -25,7 +25,7 @@ interface HighwaySurface {
 
 type Hold = Extract<Note, { type: 'hold' }>;
 type Lane = { holds: Hold[]; latestEnd: number[] };
-type BracketCue = { time: number; end: number; a: number; b: number; foot: Foot };
+type BracketCue = { time: number; end: number; a: number; b: number; aTime: number; bTime: number; foot: Foot };
 
 export class NoteHighway {
   private readonly context: CanvasRenderingContext2D;
@@ -51,15 +51,20 @@ export class NoteHighway {
     for (const foot of ['L', 'R'] as const) {
       let previous: BracketCue | undefined;
       for (const event of footContacts(chart.notes.filter(note => note.foot === foot), preview)) {
-        if (previous && (previous.a !== event.pair?.[0] || previous.b !== event.pair?.[1])) {
+        if (previous && (previous.a !== event.pair?.[0] || previous.b !== event.pair?.[1]
+          || (event.staggered && event.time === event.staggered.firstTime))) {
           previous.end = Math.min(previous.end, event.time);
         }
         if (!event.pair || event.pairEnd === undefined) continue;
         const [a, b] = event.pair;
-        if (previous && previous.a === a && previous.b === b && event.time <= previous.end) {
+        const roll = event.staggered;
+        if (roll && event.time === roll.secondTime) continue;
+        if (!roll && previous && previous.aTime === previous.bTime && previous.a === a && previous.b === b && event.time <= previous.end) {
           previous.end = Math.max(previous.end, event.pairEnd);
         } else {
-          previous = { time: event.time, end: event.pairEnd, a, b, foot };
+          const aTime = roll && roll.firstPad !== a ? roll.secondTime : event.time;
+          const bTime = roll && roll.firstPad !== b ? roll.secondTime : event.time;
+          previous = { time: event.time, end: event.pairEnd, a, b, aTime, bTime, foot };
           this.brackets.push(previous);
         }
       }
@@ -151,17 +156,18 @@ export class NoteHighway {
     for (let i = upperBound(this.bracketEnds, time, end => end); i < bracketEnd; i++) {
       const bracket = this.brackets[i];
       if (bracket.end <= time) continue;
-      const at = Math.max(receptor, y(bracket.time));
-      const below = at + size * 1.15 + 2;
+      const aY = Math.max(receptor, y(bracket.aTime));
+      const bY = Math.max(receptor, y(bracket.bTime));
+      const drop = size * 1.15 + 2;
       const a = center(bracket.a);
       const b = center(bracket.b);
       ctx.strokeStyle = FOOT_COLORS[bracket.foot] + '8c';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(a, at);
-      ctx.lineTo(a, below);
-      ctx.lineTo(b, below);
-      ctx.lineTo(b, at);
+      ctx.moveTo(a, aY);
+      ctx.lineTo(a, aY + drop);
+      ctx.lineTo(b, bY + drop);
+      ctx.lineTo(b, bY);
       ctx.stroke();
     }
     for (let i = upperBound(notes, from, note => note.time); i < stop; i++) {

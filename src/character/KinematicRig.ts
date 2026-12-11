@@ -3,6 +3,7 @@ import type { BodyPose } from './MotionController';
 import { defaultRelaxedArms } from './avatars';
 import type { RelaxedArmTuning } from './avatars';
 import { solveTwoBoneIK } from './TwoBoneIK';
+import type { ChainSolution } from './TwoBoneIK';
 
 export type Limb = readonly [Object3D, Object3D, Object3D];
 export interface RigBones {
@@ -46,6 +47,67 @@ const bendNormal = new Vector3();
 const localNormal = new Vector3();
 const twistSin = new Vector3();
 const parentPosition = new Vector3();
+const segmentA = new Vector3();
+const segmentB = new Vector3();
+const segmentDelta = new Vector3();
+const avoidanceAngles = [0, -0.3, 0.3, -0.6, 0.6, -0.9, 0.9] as const;
+const legClearance = 0.15;
+
+function segmentDistance(a: Vector3, b: Vector3, c: Vector3, d: Vector3): number {
+  segmentA.subVectors(b, a);
+  segmentB.subVectors(d, c);
+  segmentDelta.subVectors(a, c);
+  const aa = segmentA.lengthSq();
+  const bb = segmentA.dot(segmentB);
+  const cc = segmentB.lengthSq();
+  const ad = segmentA.dot(segmentDelta);
+  const bd = segmentB.dot(segmentDelta);
+  const determinant = aa * cc - bb * bb;
+  const s = determinant > 1e-10 ? MathUtils.clamp((bb * bd - cc * ad) / determinant, 0, 1) : 0;
+  const t = MathUtils.clamp((bb * s + bd) / cc, 0, 1);
+  return segmentDelta.addScaledVector(segmentA, MathUtils.clamp((bb * t - ad) / aa, 0, 1)).addScaledVector(segmentB, -t).length();
+}
+
+function legDistance(leftRoot: Vector3, rightRoot: Vector3, left: ChainSolution, right: ChainSolution): number {
+  const { joint: l, end: leftAnkle } = left;
+  const { joint: r, end: rightAnkle } = right;
+  return Math.min(
+    segmentDistance(leftRoot, l, rightRoot, r),
+    segmentDistance(l, leftAnkle, rightRoot, r),
+    segmentDistance(leftRoot, l, r, rightAnkle),
+    segmentDistance(l, leftAnkle, r, rightAnkle),
+  );
+}
+
+function kneeOptions() {
+  return avoidanceAngles.map(angle => ({
+    angle, offset: 0, joint: new Vector3(), end: new Vector3(),
+    ahead: { joint: new Vector3(), end: new Vector3() },
+  }));
+}
+
+class LegForecast {
+  readonly root = new Vector3();
+  readonly result: ChainSolution = { joint: new Vector3(), end: new Vector3() };
+  readonly kneeTravel = new Vector3();
+  private readonly lastRoot = new Vector3();
+  private readonly lastKnee = new Vector3();
+  private readonly lastAnkle = new Vector3();
+  private initialized = false;
+
+  update(chain: Chain, factor: number): void {
+    const { root, result: { joint, end } } = chain;
+    const scale = this.initialized ? factor : 0;
+    this.root.subVectors(root, this.lastRoot).multiplyScalar(scale).clampLength(0, 0.12).add(root);
+    this.kneeTravel.subVectors(joint, this.lastKnee).multiplyScalar(scale).clampLength(0, 0.12);
+    this.result.joint.copy(joint).add(this.kneeTravel);
+    this.result.end.subVectors(end, this.lastAnkle).multiplyScalar(scale).clampLength(0, 0.12).add(end);
+    this.lastRoot.copy(root);
+    this.lastKnee.copy(joint);
+    this.lastAnkle.copy(end);
+    this.initialized = true;
+  }
+}
 
 function worldQuaternion(node: Object3D, orientation: Quaternion): void {
   if (node.parent) {
@@ -96,9 +158,13 @@ class Chain {
   }
 
   solve(yaw: number, endOrientation?: Quaternion | 'forearm', outwardRoll = 0): void {
-    const [upper, lower, end] = this.bones;
-    upper.getWorldPosition(this.root);
+    this.bones[0].getWorldPosition(this.root);
     solveTwoBoneIK(this.root, this.target, this.upperLength, this.lowerLength, this.pole, this.result);
+    this.apply(yaw, endOrientation, outwardRoll);
+  }
+
+  apply(yaw: number, endOrientation?: Quaternion | 'forearm', outwardRoll = 0): void {
+    const [upper, lower, end] = this.bones;
     bendNormal.crossVectors(direction.subVectors(this.result.joint, this.root), position.subVectors(this.result.end, this.root))
       .normalize();
     if (!this.leg) bendNormal.negate();
@@ -134,7 +200,15 @@ export class KinematicRig {
   private readonly ra: Chain;
   private readonly hipPosition = new Vector3();
   private readonly soleOffset = new Vector3();
+  private readonly kneeOffset = new Vector3();
   private readonly armOffset = new Vector3();
+  private readonly leftKnees = kneeOptions();
+  private readonly rightKnees = kneeOptions();
+  private readonly leftForecast = new LegForecast();
+  private readonly rightForecast = new LegForecast();
+  private readonly candidatePole = new Vector3();
+  private leftAvoidance = 0;
+  private rightAvoidance = 0;
 
   constructor(
     private readonly bones: RigBones,
@@ -155,7 +229,7 @@ export class KinematicRig {
     this.ra = new Chain(bones.rightArm, false, localSide(bones.rightArm[0], new Vector3(0, 0, 1)));
   }
 
-  update(pose: BodyPose): void {
+  update(pose: BodyPose, delta = 1 / 60): void {
     const turn = pose.hasRail ? pose.yaw * 0.53 : 0;
     const leftYaw = (pose.leftFootYaw ?? 0) + turn * (1 - pose.leftBracket);
     const rightYaw = (pose.rightFootYaw ?? 0) + turn * (1 - pose.rightBracket);
@@ -167,7 +241,8 @@ export class KinematicRig {
     rotateRest(hips, this.hipsRest, pose.yaw);
 
     // When spreading wide, lower the pelvis just enough to keep the ankles inside both leg arcs.
-    const ceiling = Math.min(this.hipCeiling(this.ll), this.hipCeiling(this.rl), this.hipPosition.y);
+    const kneeClearance = MathUtils.lerp(0.008, 0.0015, pose.resting);
+    const ceiling = Math.min(this.hipCeiling(this.ll, kneeClearance), this.hipCeiling(this.rl, kneeClearance), this.hipPosition.y);
     if (ceiling < this.hipPosition.y) {
       this.hipPosition.y = Math.max(0.34, ceiling);
       hips.parent!.worldToLocal(hips.position.copy(this.hipPosition));
@@ -198,22 +273,102 @@ export class KinematicRig {
       rotateRest(spine, this.spineRest, pose.chestYaw, lean, roll);
     }
     rotateRest(head, this.headRest, pose.chestYaw * (pose.hasRail ? 0.67 : 0.82), -0.055, roll * 0.35);
-    const kneeYaw = pose.yaw * 0.68;
+    const kneeYaw = pose.hasRail ? pose.yaw * 0.68 : pose.yaw;
     const kneeTracking = pose.hasRail ? 0 : 0.55;
-    const leftKneeYaw = MathUtils.lerp(kneeYaw, leftYaw, kneeTracking * (1 - pose.leftBracket));
-    const rightKneeYaw = MathUtils.lerp(kneeYaw, rightYaw, kneeTracking * (1 - pose.rightBracket));
+    const leftDelta = Math.atan2(Math.sin(leftYaw - kneeYaw), Math.cos(leftYaw - kneeYaw));
+    const rightDelta = Math.atan2(Math.sin(rightYaw - kneeYaw), Math.cos(rightYaw - kneeYaw));
+    const leftKneeYaw = kneeYaw + leftDelta * kneeTracking * (1 - pose.leftBracket);
+    const rightKneeYaw = kneeYaw + rightDelta * kneeTracking * (1 - pose.rightBracket);
     this.ll.pole.set(0, 0, -1).applyAxisAngle(Y, leftKneeYaw);
     this.rl.pole.set(0, 0, -1).applyAxisAngle(Y, rightKneeYaw);
-    this.ll.solve(leftYaw);
-    this.rl.solve(rightYaw);
+    if (!pose.hasRail) {
+      // Lead the moving thigh toward its key, leaving the support leg planted.
+      this.ll.pole.x += pose.leftThighSwing * (1 - pose.leftBracket) * 0.85;
+      this.rl.pole.x += pose.rightThighSwing * (1 - pose.rightBracket) * 0.85;
+      // Separate the bending planes in pelvis space while keeping both ankle targets fixed.
+      this.kneeOffset.set(pose.kneeSpread * 0.58, 0, 0).applyAxisAngle(Y, kneeYaw);
+      this.ll.pole.sub(this.kneeOffset);
+      this.rl.pole.add(this.kneeOffset);
+    }
     if (pose.hasRail) {
+      this.leftAvoidance = this.rightAvoidance = 0;
+      this.ll.solve(leftYaw);
+      this.rl.solve(rightYaw);
       this.la.pole.set(-0.75, -0.72, 0.12);
       this.ra.pole.set(0.75, -0.72, 0.12);
       this.la.solve(0, this.handGrip?.leftRailRest);
       this.ra.solve(0, this.handGrip?.rightRailRest);
     } else {
+      this.solveFreeLegs(leftYaw, rightYaw, kneeYaw, delta, Boolean(pose.snap));
       this.hangArm(this.la, -1, pose.chestYaw, pose.armSwing, pose.armDrift);
       this.hangArm(this.ra, 1, pose.chestYaw, pose.armSwing, pose.armDrift);
+    }
+  }
+
+  private solveFreeLegs(leftYaw: number, rightYaw: number, kneeYaw: number, delta: number, snap: boolean): void {
+    const left = this.ll;
+    const right = this.rl;
+    if (snap) this.leftAvoidance = this.rightAvoidance = 0;
+    left.bones[0].getWorldPosition(left.root);
+    right.bones[0].getWorldPosition(right.root);
+    solveTwoBoneIK(left.root, left.target, left.upperLength, left.lowerLength, left.pole, left.result);
+    solveTwoBoneIK(right.root, right.target, right.upperLength, right.lowerLength, right.pole, right.result);
+    const distance = legDistance(left.root, right.root, left.result, right.result);
+    const aheadLeft = this.leftForecast;
+    const aheadRight = this.rightForecast;
+    // Start clearing an approaching contact while there is still room to turn both knees.
+    const factor = snap || delta <= 0 ? 0 : 0.045 / Math.max(delta, 1 / 240);
+    aheadLeft.update(left, factor);
+    aheadRight.update(right, factor);
+    const approach = legDistance(aheadLeft.root, aheadRight.root, aheadLeft.result, aheadRight.result);
+    const rate = snap ? Infinity : 18 * delta;
+    let leftOffset = 0;
+    let rightOffset = 0;
+    if (Math.min(distance, approach) < legClearance) {
+      this.sampleKnees(left, kneeYaw, this.leftKnees, aheadLeft);
+      this.sampleKnees(right, kneeYaw, this.rightKnees, aheadRight);
+      let totalWeight = 0;
+      for (const l of this.leftKnees) for (const r of this.rightKnees) {
+        const al = l.offset;
+        const ar = r.offset;
+        const gap = legDistance(left.root, right.root, l, r);
+        const futureGap = legDistance(aheadLeft.root, aheadRight.root, l.ahead, r.ahead);
+        const conflict = Math.max(0, legClearance - gap) ** 2 + 0.60 * Math.max(0, legClearance - futureGap) ** 2;
+        const change = (al - this.leftAvoidance) ** 2 + (ar - this.rightAvoidance) ** 2;
+        const cost = conflict + 0.0018 * (al * al + ar * ar) + 0.004 * change;
+        const weight = Math.exp(-cost / 0.00042);
+        totalWeight += weight;
+        leftOffset += weight * al;
+        rightOffset += weight * ar;
+      }
+      const strength = 1 - MathUtils.smoothstep(Math.min(distance, approach), 0.11, legClearance);
+      leftOffset *= strength / totalWeight;
+      rightOffset *= strength / totalWeight;
+    }
+    this.leftAvoidance += MathUtils.clamp(leftOffset - this.leftAvoidance, -rate, rate);
+    this.rightAvoidance += MathUtils.clamp(rightOffset - this.rightAvoidance, -rate, rate);
+    if (this.leftAvoidance || this.rightAvoidance) {
+      left.pole.applyAxisAngle(Y, this.limitKneeAngle(left, kneeYaw, this.leftAvoidance));
+      right.pole.applyAxisAngle(Y, this.limitKneeAngle(right, kneeYaw, this.rightAvoidance));
+      solveTwoBoneIK(left.root, left.target, left.upperLength, left.lowerLength, left.pole, left.result);
+      solveTwoBoneIK(right.root, right.target, right.upperLength, right.lowerLength, right.pole, right.result);
+    }
+    left.apply(leftYaw);
+    right.apply(rightYaw);
+  }
+
+  private limitKneeAngle(chain: Chain, heading: number, offset: number): number {
+    const relative = MathUtils.euclideanModulo(Math.atan2(-chain.pole.x, -chain.pole.z) - heading + Math.PI, 2 * Math.PI) - Math.PI;
+    return MathUtils.clamp(offset, Math.min(0, -1.23 - relative), Math.max(0, 1.23 - relative));
+  }
+
+  private sampleKnees(chain: Chain, heading: number, candidates: ReturnType<typeof kneeOptions>, forecast: LegForecast): void {
+    for (const candidate of candidates) {
+      candidate.offset = this.limitKneeAngle(chain, heading, candidate.angle);
+      this.candidatePole.copy(chain.pole).applyAxisAngle(Y, candidate.offset);
+      solveTwoBoneIK(chain.root, chain.target, chain.upperLength, chain.lowerLength, this.candidatePole, candidate);
+      candidate.ahead.joint.copy(candidate.joint).add(forecast.kneeTravel);
+      candidate.ahead.end.copy(forecast.result.end);
     }
   }
 
@@ -243,9 +398,9 @@ export class KinematicRig {
     return chain.root.distanceTo(chain.target) - chain.upperLength - chain.lowerLength + 0.0002;
   }
 
-  private hipCeiling(chain: Chain): number {
+  private hipCeiling(chain: Chain, kneeClearance: number): number {
     chain.bones[0].getWorldPosition(chain.root);
-    const length = chain.upperLength + chain.lowerLength - 0.008;
+    const length = chain.upperLength + chain.lowerLength - kneeClearance;
     const horizontal = Math.hypot(chain.root.x - chain.target.x, chain.root.z - chain.target.z);
     const height = Math.sqrt(MathUtils.clamp(length * length - horizontal * horizontal, 0, length * length));
     return chain.target.y + height - (chain.root.y - this.hipPosition.y);

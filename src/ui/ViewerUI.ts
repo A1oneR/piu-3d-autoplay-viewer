@@ -1,3 +1,4 @@
+import { bindLanguage, english, feedback, t } from './i18n';
 import type { Chart } from '../engine/chart';
 import type { FootEdit } from '../engine/footworkEdits';
 import type { Speed } from '../engine/PlaybackEngine';
@@ -86,6 +87,13 @@ export class ViewerUI {
   private sscSelection?: (index?: number) => void;
   private readonly debugButtons: HTMLButtonElement[] = [];
   private wasPlaying = false;
+  private refreshChartLabels?: () => void;
+  private refreshSource?: () => void;
+  private audioName?: string;
+  private avatarName?: string;
+  private statusMessage = '内置 Demo 已就绪';
+  private stageMessage?: string;
+  private format = 'SSC';
   private scrubbing = false;
 
   constructor(private readonly root: HTMLElement, tuning: Tuning, private readonly callbacks: Callbacks,
@@ -96,6 +104,7 @@ export class ViewerUI {
           <div class="brand">
             <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
             <div><h1>PIU <span>3D</span></h1><div class="brand-sub">AUTOPLAY VIEWER</div></div>
+            <button type="button" id="language" class="tool">English</button>
           </div>
           <nav class="tools" aria-label="导入与视图">
             <div class="imports">
@@ -248,6 +257,18 @@ export class ViewerUI {
     this.arcadeSide.value = this.singleArcadeSide;
     this.bindControls(tuning);
     this.bindDrop();
+    bindLanguage(root, () => {
+      this.refreshChartLabels?.();
+      this.refreshSource?.();
+      this.setAudio(this.audioName);
+      this.setLocalAvatar(this.avatarName);
+      this.status.textContent = feedback(this.statusMessage);
+      if (this.stageMessage) this.stageError(this.stageMessage);
+      this.updatePlayButton();
+      this.loopControls.draw();
+      this.updateDifficultyLabel();
+      this.stage.querySelector('canvas')?.setAttribute('aria-label', t('可旋转缩放的 3D 踏板舞台'));
+    });
   }
 
   private bindControls(tuning: Tuning): void {
@@ -381,12 +402,12 @@ export class ViewerUI {
   private async showRecent(): Promise<void> {
     const dialog = byId<HTMLDialogElement>(this.root, 'recent-dialog');
     const list = byId(this.root, 'recent-list');
-    list.textContent = '正在读取…';
+    list.textContent = t('正在读取…');
     dialog.showModal();
     const recent = await this.callbacks.recentImports();
     if (!dialog.open) return;
     if (!recent.length) {
-      list.textContent = '还没有保存的谱面。';
+      list.textContent = t('还没有保存的谱面。');
       return;
     }
     const rows = recent.map(song => {
@@ -396,7 +417,7 @@ export class ViewerUI {
       const title = document.createElement('strong');
       title.textContent = song.title;
       const detail = document.createElement('span');
-      detail.textContent = [song.difficulty, song.time === undefined ? undefined : stamp(song.time), song.audio ?? '未配音频']
+      detail.textContent = [song.difficulty, song.time === undefined ? undefined : stamp(song.time), song.audio ?? t('未配音频')]
         .filter(Boolean).join(' · ');
       button.append(title, detail);
       button.addEventListener('click', () => {
@@ -438,7 +459,7 @@ export class ViewerUI {
   }
 
   chooseSscChart(title: string, choices: readonly SscDifficulty[], format = 'SSC'): Promise<number | undefined> {
-    byId(this.root, 'ssc-heading').textContent = `选择 ${format} 难度`;
+    byId(this.root, 'ssc-heading').textContent = english ? `Choose ${t(format)} difficulty` : `选择 ${format} 难度`;
     byId(this.root, 'ssc-song').textContent = title;
     const options = byId(this.root, 'ssc-choices');
     options.replaceChildren();
@@ -454,7 +475,7 @@ export class ViewerUI {
       level.textContent = difficulty.level;
       const detail = document.createElement('span');
       const mode = difficulty.mode === 'single' ? 'Single · 5 键' : 'Double · 10 键';
-      detail.textContent = [mode, difficulty.name].filter(Boolean).join(' · ');
+      detail.textContent = [t(mode), difficulty.name].filter(Boolean).join(' · ');
       option.append(radio, level, detail);
       options.append(option);
     }
@@ -478,9 +499,14 @@ export class ViewerUI {
     selected(index);
   }
 
+  private updateDifficultyLabel(): void {
+    this.sscDifficulty.setAttribute('aria-label', english ? t(this.format) + ' difficulty' : this.format + ' 难度');
+  }
+
   setSscDifficulty(choices?: readonly SscDifficulty[], index = 0, format = 'SSC'): void {
     this.sscDifficultyControl.hidden = !choices;
-    this.sscDifficulty.setAttribute('aria-label', `${format} 难度`);
+    this.format = format;
+    this.updateDifficultyLabel();
     if (choices !== this.sscDifficulties) {
       this.sscDifficulties = choices;
       const options = choices?.map((difficulty, index) => {
@@ -514,11 +540,14 @@ export class ViewerUI {
     element.dataset.footwork = source;
     const exportButton = byId<HTMLButtonElement>(this.root, 'foot-export');
     exportButton.disabled = source === 'loading';
-    exportButton.title = source === 'loading' ? '正在推断脚法…' : '';
-    element.title = {
-      existing: '', loading: '正在用 SM 分析模型推断脚法…', model: '脚法来自 SM 分析的上下文模型，手动锁定优先。',
-      fallback: `${error ?? ''} 当前采用基础脚法。`,
-    }[source];
+    this.refreshSource = () => {
+      exportButton.title = source === 'loading' ? t('正在推断脚法…') : '';
+      element.title = {
+        existing: '', loading: t('正在用 SM 分析模型推断脚法…'), model: t('脚法来自 SM 分析的上下文模型，手动锁定优先。'),
+        fallback: [error && feedback(error), t('当前采用基础脚法。')].filter(Boolean).join(' '),
+      }[source];
+    };
+    this.refreshSource();
   }
 
   setChart(chart: Chart, demo: boolean, preview: Preview): void {
@@ -526,11 +555,18 @@ export class ViewerUI {
     this.preview.value = preview;
     byId<HTMLFieldSetElement>(this.root, 'e5-tuning').disabled = preview !== 'e5';
     byId(this.root, 'chart-title').textContent = chart.title;
-    byId(this.root, 'chart-meta').textContent = [demo ? 'DEMO' : chart.difficulty, `${chart.bpm} BPM`, `${chart.notes.length} 音符`].filter(Boolean).join(' · ');
-    byId(this.root, 'stage-mode').textContent = preview === 'e5'
-      ? (chart.mode === 'single' ? 'E舞成名 / 单板' : 'E舞成名 / 双板')
-      : (chart.mode === 'single' ? 'SINGLE / 5 KEYS' : 'DOUBLE / 10 KEYS');
     const names = preview === 'e5' ? ['左后', '左前', '中心', '右前', '右后'] : PAD_NAMES;
+    this.refreshChartLabels = () => {
+      const notes = chart.notes.length + ' ' + (english && chart.notes.length === 1 ? 'note' : t('音符'));
+      byId(this.root, 'chart-meta').textContent = [demo ? 'DEMO' : chart.difficulty, chart.bpm + ' BPM', notes].filter(Boolean).join(' · ');
+      byId(this.root, 'stage-mode').textContent = preview === 'e5'
+        ? t(chart.mode === 'single' ? 'E舞成名 / 单板' : 'E舞成名 / 双板')
+        : (chart.mode === 'single' ? 'SINGLE / 5 KEYS' : 'DOUBLE / 10 KEYS');
+      this.debugButtons.forEach((button, index) => {
+        const deck = chart.mode === 'double' ? (index >= 5 ? 'P2 ' : 'P1 ') : '';
+        button.setAttribute('aria-label', deck + t(names[index % 5]) + (english ? ' pad' : '踏板'));
+      });
+    };
     this.padButtons.replaceChildren();
     this.debugButtons.length = 0;
     const count = chart.mode === 'single' ? 5 : 10;
@@ -548,7 +584,6 @@ export class ViewerUI {
         const index = start + i;
         button.type = 'button';
         button.textContent = ARROWS[i];
-        button.setAttribute('aria-label', `${count === 10 ? (start ? 'P2 ' : 'P1 ') : ''}${names[i]}踏板`);
         button.setAttribute('aria-pressed', 'false');
         button.addEventListener('click', () => this.callbacks.pad(index));
         this.debugButtons.push(button);
@@ -556,6 +591,7 @@ export class ViewerUI {
       }
       this.padButtons.append(group);
     }
+    this.refreshChartLabels();
   }
 
   setPad(index: number, active: boolean): void {
@@ -568,32 +604,42 @@ export class ViewerUI {
   }
 
   setLocalAvatar(filename?: string): void {
+    this.avatarName = filename;
     this.rig.options[1].disabled = !filename;
-    this.loadVrm.title = filename ?? '导入本地 VRM';
+    this.loadVrm.title = filename ?? t('导入本地 VRM');
   }
 
   setAudio(filename?: string): void {
-    this.audioStatus.textContent = filename ?? '内部时钟';
-    this.audioStatus.title = filename ?? '未加载音频';
+    this.audioName = filename;
+    this.audioStatus.textContent = filename ?? t('内部时钟');
+    this.audioStatus.title = filename ?? t('未加载音频');
     byId(this.root, 'clear-audio').hidden = !filename;
   }
 
   message(message: string, error = false): void {
-    this.status.textContent = message;
+    this.statusMessage = message;
+    this.status.textContent = feedback(message);
     this.status.classList.toggle('error', error);
   }
 
   stageError(message: string): void {
     const element = byId(this.root, 'stage-error');
     element.hidden = false;
-    element.textContent = message;
+    this.stageMessage = message;
+    element.textContent = feedback(message);
+  }
+
+  private updatePlayButton(): void {
+    const label = t(this.wasPlaying ? '暂停' : '播放');
+    this.playButton.querySelector('span')!.textContent = this.wasPlaying ? 'Ⅱ' : '▶';
+    this.playButton.querySelector('b')!.textContent = label;
+    this.playButton.setAttribute('aria-label', label);
   }
 
   render(time: number, start: number, end: number, count: number, playing: boolean, loop: LoopSelection): void {
     if (playing !== this.wasPlaying) {
       this.wasPlaying = playing;
-      this.playButton.innerHTML = playing ? '<span aria-hidden="true">Ⅱ</span><b>暂停</b>' : '<span aria-hidden="true">▶</span><b>播放</b>';
-      this.playButton.setAttribute('aria-label', playing ? '暂停' : '播放');
+      this.updatePlayButton();
     }
     this.clock.textContent = stamp(time);
     this.duration.textContent = stamp(end);

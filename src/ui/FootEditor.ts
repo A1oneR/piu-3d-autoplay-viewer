@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import { bracketPair } from '../engine/brackets';
 import { upperBound } from '../engine/chart';
 import type { Chart, Note } from '../engine/chart';
@@ -8,7 +9,7 @@ import type { Mode, Preview } from '../scene/layout';
 const pageSize = 24;
 const names = ['左后', '左前', '中心', '右前', '右后'];
 const pairChoices: readonly [PairChoice, string][] = [['L', '左脚封键'], ['R', '右脚封键'], ['split', '双脚同踩']];
-const padName = (pad: number, mode: Mode): string => (mode === 'double' ? `P${Math.floor(pad / 5) + 1} ` : '') + names[pad % 5];
+const padName = (pad: number, mode: Mode): string => (mode === 'double' ? `P${Math.floor(pad / 5) + 1} ` : '') + t(names[pad % 5]);
 
 export class FootEditor {
   private readonly dialog: HTMLDialogElement;
@@ -109,20 +110,20 @@ export class FootEditor {
     timestamp.type = 'button';
     timestamp.className = 'foot-time';
     timestamp.textContent = this.format(note.time);
-    timestamp.setAttribute('aria-label', `定位到 ${this.format(note.time)}`);
+    timestamp.setAttribute('aria-label', `${t("定位到")} ${this.format(note.time)}`);
     timestamp.addEventListener('click', () => this.seek(note.time));
     const pad = document.createElement('span');
     const label = padName(note.pad, mode);
-    pad.textContent = note.type === 'hold' ? `${label} · 长按` : label;
-    if (note.type === 'hold') pad.title = `结束于 ${this.format(note.endTime)}`;
+    pad.textContent = note.type === 'hold' ? `${label} · ${t("长按")}` : label;
+    if (note.type === 'hold') pad.title = `${t("结束于")} ${this.format(note.endTime)}`;
     const buttons = (['L', 'R', null] as const).map(foot => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = foot ? `foot-pick foot-${foot}` : 'foot-auto';
-      button.textContent = foot ?? '自动';
+      button.textContent = foot ?? t('自动');
       button.dataset.footControl = `${index}:${foot ?? 'auto'}`;
       const action = foot === 'L' ? '左脚' : foot === 'R' ? '右脚' : '恢复自动脚法';
-      button.setAttribute('aria-label', `${action} · ${this.format(note.time)} ${label}`);
+      button.setAttribute('aria-label', `${t(action)} · ${this.format(note.time)} ${label}`);
       if (foot) {
         button.setAttribute('aria-pressed', String(note.foot === foot));
         if (note.footLocked && note.foot === foot) button.dataset.locked = 'true';
@@ -143,7 +144,7 @@ export class FootEditor {
     const label = document.createElement('div');
     label.className = 'foot-pair-label';
     const mark = document.createElement('span');
-    mark.textContent = canSeal ? '封键' : '同拍';
+    mark.textContent = t(canSeal ? '封键' : '同拍');
     const keys = document.createElement('span');
     keys.textContent = name;
     label.append(mark, keys);
@@ -155,14 +156,14 @@ export class FootEditor {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = `foot-pick foot-${choice}`;
-      button.textContent = text;
+      button.textContent = t(text);
       button.dataset.footControl = `${beat.start}:${pair[0]}:${pair[1]}:${choice}`;
       const active = edits?.every(({ index, foot }) => chart.notes[index].foot === foot) ?? false;
       button.setAttribute('aria-pressed', String(active));
       if (active && notes.every(note => note.footLocked)) button.dataset.locked = 'true';
       button.disabled = !edits;
-      if (!edits) button.title = choice !== 'split' && !canSeal
-        ? '这两个踏板无法用一只脚封键' : '同拍其他键或持续长按与此脚法冲突';
+      if (!edits) button.title = t(choice !== 'split' && !canSeal
+        ? '这两个踏板无法用一只脚封键' : '同拍其他键或持续长按与此脚法冲突');
       else button.addEventListener('click', () => this.edit(edits));
       controls.append(button);
     }

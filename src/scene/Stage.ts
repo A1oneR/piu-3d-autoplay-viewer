@@ -1,3 +1,4 @@
+import { t } from '../ui/i18n';
 import {
   ACESFilmicToneMapping, AmbientLight, BoxGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry,
   DirectionalLight, ExtrudeGeometry, Fog, GridHelper, Group, HemisphereLight, MathUtils, Mesh, MeshBasicMaterial,
@@ -196,7 +197,7 @@ export class Stage {
     this.renderer.toneMappingExposure = 1.17;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
-    this.renderer.domElement.setAttribute('aria-label', '可旋转缩放的 3D 踏板舞台');
+    this.renderer.domElement.setAttribute('aria-label', t('可旋转缩放的 3D 踏板舞台'));
     container.prepend(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);

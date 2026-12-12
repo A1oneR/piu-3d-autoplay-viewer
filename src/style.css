@@ -303,3 +303,22 @@ footer { display: flex; justify-content: space-between; align-items: baseline; g
   .viewport-top, .viewport-bottom { left: 7px; right: 7px; }
   .viewport-top .tool, #arrow-palette, #arcade-side { padding: 0 6px; font-size: 10px; }
 }
+
+#language { color: var(--violet); min-height: 30px; padding-inline: 9px; }
+html:lang(en) .imports { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .brand { width: 100%; }
+  #language { margin-left: auto; }
+  html:lang(en) .panel-heading { flex-wrap: wrap; }
+  html:lang(en) .legend { flex-wrap: wrap; }
+}
+@media (max-width: 445px) {
+  html:lang(en) .debug-body { grid-template-columns: 1fr 1fr; }
+  html:lang(en) .pad-section { grid-column: 1 / -1; }
+  html:lang(en) .viewport-bottom span:last-child { display: none; }
+}
+@media (max-width: 370px) {
+  .rates button { padding-inline: 4px; }
+  .combo { flex-direction: column; align-items: center; gap: 0; }
+  .combo output { font-size: 17px; }
+}

@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import { clampTime, loopPointBounds } from '../engine/LoopRange';
 import type { LoopPoint, LoopSelection } from '../engine/LoopRange';
 
@@ -100,7 +101,7 @@ export class LoopControls {
     return clampTime(Math.round(time * 1000) / 1000, min, max);
   }
 
-  private draw(): void {
+  draw(): void {
     const { enabled } = this.selection;
     const a = this.drag?.point === 'a' ? this.drag.time : this.selection.a;
     const b = this.drag?.point === 'b' ? this.drag.time : this.selection.b;
@@ -115,7 +116,7 @@ export class LoopControls {
       const marker = this.markers[point];
       const time = point === 'a' ? a : b;
       marker.hidden = time === undefined;
-      this.labels[point].textContent = time === undefined ? '设定' : this.format(time);
+      this.labels[point].textContent = time === undefined ? t('设定') : this.format(time);
       if (time === undefined) continue;
       const [min, max] = loopPointBounds(this.selection, point, this.start, this.end);
       marker.style.left = `${this.fraction(time) * 100}%`;

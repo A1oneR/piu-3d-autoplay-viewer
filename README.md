@@ -1,8 +1,10 @@
 # PIU 3D Autoplay Viewer
 
+**简体中文** · [English](README.en.md)
+
 在浏览器中观看 Pump It Up 或 E舞成名踏板上的 5 键和 10 键谱面。支持导入 SM／SSC 和音频、切换难度、用 A/B 循环对照脚法，以及手动修改左右脚和封键后导出。打开网页即可播放原创的 **Neon Footwork** Demo，速度 140 BPM，包含交替跑动、双踩、Crossover、单脚和双脚长按。
 
-[打开在线 Demo](https://a1oner.github.io/piu-3d-autoplay-viewer/)，点击「播放」即可观看。
+[打开在线 Demo](https://a1oner.github.io/piu-3d-autoplay-viewer/)，点击「播放」即可观看。点击左上角的「English」或「中文」可随时切换界面语言，浏览器会记住上次的选择。
 
 ## 启动
 

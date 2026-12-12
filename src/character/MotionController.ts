@@ -3,7 +3,7 @@ import { BAR_GRIPS, BAR_RADIUS, E5_PAD_TOP, PAD_TOP } from '../scene/layout';
 import type { Preview } from '../scene/layout';
 import type { Chart } from '../engine/chart';
 import type { FootSample } from './FootMotionPlanner';
-import { FootMotionPlanner } from './FootMotionPlanner';
+import { FootMotionPlanner, supportingYaw } from './FootMotionPlanner';
 
 export const defaultTuning = { lift: 0.11, smoothing: 1, twist: 1 };
 export type Tuning = typeof defaultTuning;
@@ -40,10 +40,6 @@ const angleDelta = (from: number, to: number): number => Math.atan2(Math.sin(to 
 
 function footSample(point = new Vector3()): FootSample {
   return { point, stance: new Vector3(), travelYaw: 0, thighSwing: 0, support: 1, impact: 0, resting: 0, bracket: 0 };
-}
-
-function supportingYaw(width: number, depth: number): number {
-  return Math.atan2(-depth, 0.22 + Math.max(0, width) * 0.6);
 }
 
 function doubleGrip(grip: Vector3, desiredX: number, [min, max]: readonly [Vector3, Vector3]): void {
@@ -217,7 +213,9 @@ export class MotionController {
   private freeFootYaw(foot: FootSample, toeOut: number, dt: number, previous?: number): number {
     const natural = this.pose.yaw + toeOut * 0.14 + foot.travelYaw * this.tuning.twist * 0.28;
     let target = natural;
-    if (foot.yaw !== undefined && foot.bracket > 0) {
+    if (foot.fixedYaw !== undefined && foot.yawWeight === 1) {
+      target = foot.fixedYaw;
+    } else if (foot.yaw !== undefined && foot.bracket > 0) {
       const forward = angleDelta(natural, foot.yaw) * foot.bracket;
       if (this.chart.mode === 'double') {
         // Use the planned toe direction even when entering from a different pose or seeking.
@@ -230,6 +228,9 @@ export class MotionController {
           + (this.snap || previous === undefined ? 0 : Math.abs(angleDelta(previous, this.pose.yaw + angle)) * 0.18);
         const best = cost(axis) <= cost(alternate) ? axis : alternate;
         target = MathUtils.lerp(natural, this.pose.yaw + MathUtils.clamp(best * toeOut, -0.94, 1.32) * toeOut, foot.bracket);
+      }
+      if (foot.fixedYaw !== undefined && foot.yawWeight) {
+        target += angleDelta(target, foot.fixedYaw) * foot.yawWeight;
       }
     }
     if (this.snap || previous === undefined) return target;

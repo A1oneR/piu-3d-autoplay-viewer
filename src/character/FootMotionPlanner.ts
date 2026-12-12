@@ -14,6 +14,8 @@ interface Placement {
 }
 
 interface Step extends Placement {
+  pair?: readonly [number, number];
+  fixedYaw?: number;
   land: number;
   release: number;
   rest: Placement;
@@ -28,6 +30,8 @@ interface Step extends Placement {
 }
 
 export interface FootSample {
+  fixedYaw?: number;
+  yawWeight?: number;
   point: Vector3;
   stance: Vector3;
   travelYaw: number;
@@ -47,6 +51,10 @@ const smooth = (t: number): number => t * t * (3 - 2 * t);
 const turn = (a: number, b: number, mix: number): number => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * mix;
 const stepLead = (distance: number): number => Math.min(0.32, 0.13 + distance * 0.31);
 const lateralAdvance = (distance: number): number => distance * Math.min(1, Math.abs(distance) / 0.38) * 0.48;
+
+export function supportingYaw(width: number, depth: number): number {
+  return Math.atan2(-depth, 0.22 + Math.max(0, width) * 0.6);
+}
 
 function frontPassClearance(samples: readonly { x: number; z: number; arc: number }[], normal: Vector3, offset: number): number {
   let previousX = samples[0].x;
@@ -251,7 +259,7 @@ function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3
       const settleAt = release > time && !contact.point.equals(rest.point)
         ? Math.min(time + 0.05, (time + release) / 2) : Infinity;
       const panel = !repeated && tap ? landings[pad] : undefined;
-      const step = { ...contact, panel, land: time, release, rest, settleAt, pivot, staggered: event.staggered };
+      const step = { ...contact, panel, pair: event.pair, land: time, release, rest, settleAt, pivot, staggered: event.staggered };
       steps[foot].push(step);
       const corner = diagonalSupport(foot, event, before, after, preview, prior);
       if (panel && corner !== undefined) reserved.set(step, nearestOnPanel(pads[corner], panel, contact.point.y));
@@ -282,6 +290,54 @@ export class FootMotionPlanner {
     if (preview === 'piu') this.refineCrossings();
     this.spacePasses();
     if (chart.mode === 'double') this.alignHorizontalBrackets();
+    if (preview === 'e5') this.alignRepeatedBrackets();
+  }
+
+  // Choose one toe direction for the entire run, independent of playback
+  // history. The other foot can change sides several times during a run.
+  private alignRepeatedBrackets(): void {
+    const left = blankSample();
+    const right = blankSample();
+    for (const foot of ['L', 'R'] as const) {
+      const steps = this.steps[foot];
+      for (let i = 0; i < steps.length; i++) {
+        const first = steps[i];
+        const pair = first.pair;
+        if (!pair || first.yaw === undefined) continue;
+        let end = i;
+        while (end + 1 < steps.length) {
+          const next = steps[end + 1];
+          if (next.pair?.[0] !== pair[0] || next.pair[1] !== pair[1]
+            || next.land - steps[end].release > 0.9 || Number.isFinite(steps[end].settleAt)) break;
+          end++;
+        }
+        // A staggered heel-toe roll is a single bracket, not two strikes.
+        if (end === i || (first.staggered && first.staggered === steps[end].staggered)) continue;
+
+        // Bound the angle against both extremes of the anticipated stance.
+        let low = Infinity;
+        let high = -Infinity;
+        const duration = steps[end].land - first.land;
+        const count = MathUtils.clamp(Math.ceil(duration / 0.05), 1, 20 * (end - i));
+        for (let k = 0; k <= count; k++) {
+          const time = first.land + duration * k / count;
+          this.sample('L', time, 0, left);
+          this.sample('R', time, 0, right);
+          const width = right.stance.x - left.stance.x;
+          const depth = right.stance.z - left.stance.z;
+          const heading = supportingYaw(width, depth);
+          low = Math.min(low, heading);
+          high = Math.max(high, heading);
+        }
+        const outward = foot === 'L' ? 1 : -1;
+        const middle = (low + high) / 2 + outward * 0.14;
+        const axis = first.yaw + Math.round((middle - first.yaw) / Math.PI) * Math.PI;
+        const range = Math.max(0, 1.04 - (high - low) / 2);
+        const yaw = MathUtils.clamp(axis, middle - range, middle + range);
+        for (let j = i; j <= end; j++) steps[j].fixedYaw = yaw;
+        i = end;
+      }
+    }
   }
 
   // Evaluate the approach and departure together. Keep the nearest contact
@@ -698,6 +754,8 @@ export class FootMotionPlanner {
     out.travelYaw = 0;
     out.thighSwing = 0;
     out.yaw = prev?.yaw;
+    out.fixedYaw = prev?.fixedYaw;
+    out.yawWeight = Number(out.fixedYaw !== undefined);
     out.bracket = Number(prev?.yaw !== undefined);
     if (prev && time > prev.settleAt) {
       const mix = settleProgress(prev, time);
@@ -708,6 +766,7 @@ export class FootMotionPlanner {
       }
       out.bracket += (Number(prev.rest.yaw !== undefined) - out.bracket) * mix;
       if (mix === 1) out.yaw = prev.rest.yaw;
+      if (out.fixedYaw !== undefined) out.yawWeight = 1 - mix;
     }
     out.support = 1;
     const since = time - (prev && !prev.settling ? prev.land : -Infinity);
@@ -752,6 +811,12 @@ export class FootMotionPlanner {
       out.stance.addScaledVector(next.detour, ease * 0.55);
     }
     if (this.preview === 'e5') {
+      if (next.fixedYaw !== undefined) {
+        out.fixedYaw = out.fixedYaw === undefined || !out.yawWeight ? next.fixedYaw : turn(out.fixedYaw, next.fixedYaw, mix);
+        // Finish turning before contact, leaving the ankle time to settle
+        // even on short swings with angular speed limiting.
+        out.yawWeight = MathUtils.lerp(out.yawWeight, 1, MathUtils.smoothstep(phase, 0, 0.75));
+      } else out.yawWeight *= 1 - mix;
       out.yaw = out.yaw !== undefined && next.yaw !== undefined ? turn(out.yaw, next.yaw, mix) : out.yaw ?? next.yaw;
     } else if (out.yaw !== undefined || next.yaw !== undefined) {
       out.yaw = turn(out.yaw ?? 0, next.yaw ?? 0, mix);

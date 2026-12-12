@@ -133,19 +133,26 @@ function supportAt(time: number, idle: Vector3, pads: readonly Vector3[], previo
   return support.clone().lerp(aim, 0.86 * MathUtils.smoothstep(time, next.time - lead, next.time));
 }
 
-// A front-to-back diagonal needs the rear half of the centre key clear
-// before the swinging foot passes behind the support.
-function diagonalSupport(foot: Foot, event: FootContact, before?: FootContact, after?: FootContact): number | undefined {
+// Reserve a side of the centre panel before a diagonal crosses it.
+// Offsets from each deck's centre are ±1 for front, ±2 for rear.
+function diagonalSupport(foot: Foot, event: FootContact, before: FootContact | undefined,
+  after: FootContact | undefined, preview: Preview, prior?: FootContact): number | undefined {
   const center = event.pads[0];
   if (center % 5 !== 2 || !before || !after) return;
   if ([before, event, after].some(c => c.pads.length !== 1 || c.pair || c.pivot || c.settling || c.release !== c.time)) return;
   if (before.time >= event.time || after.time <= event.time
     || event.time - before.time > 0.32 || after.time - event.time > 0.32) return;
   const side = foot === 'R' ? 1 : -1;
-  if (before.pads[0] === center - side && after.pads[0] === center + 2 * side) return center + side;
+  const from = (before.pads[0] - center) * side;
+  const to = (after.pads[0] - center) * side;
+  if (from === -1 && to === 2) return center + side;
+  if (preview !== 'e5') return;
+  if (from === -2 && to === 1) return center + 2 * side;
+  // Unwind a full cross by keeping the centre foot behind the passing foot.
+  if (from === 1 && to === -2 && prior?.pads[0] === center - 2 * side) return center + 2 * side;
 }
 
-function shiftContact(step: Step, target: Vector3): void {
+function shiftContact(step: Placement, target: Vector3): void {
   // E5 stance blends 34% contact and 66% pad centre. PIU shares the contact vector.
   if (step.stance !== step.point) step.stance.addScaledVector(target.clone().sub(step.point), 0.34);
   step.point.copy(target);
@@ -188,6 +195,39 @@ function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3
     const support = preview === 'e5' && !event.pair && !pivot && !settling
       ? supportAt(time, idle[other], pads, steps[other].at(-1), events[other][processed[other]]) : undefined;
     const contact = place(foot, previous?.rest.point ?? idle[foot], event.pads[0], event.pair, support);
+    const pad = event.pads[0];
+    const prior = events[foot][processed[foot] - 2];
+    const before = events[other][processed[other] - 1];
+    const after = events[other][processed[other]];
+    const tap = !event.pair && !pivot && !settling && release === time;
+    const repeated = preview === 'e5' && tap && [before, after].some(c =>
+      c && !c.pair && c.pads[0] === pad && Math.abs(c.time - time) < 0.18);
+    if (repeated) {
+      // The small diamond needs the wider contact area also used for brackets.
+      const aim = pads[pad].clone();
+      aim.x += foot === 'L' ? -0.11 : 0.11;
+      contact.point.copy(nearestOnPanel(aim, edges[pad], aim.y));
+      contact.stance.copy(contact.point);
+    } else if (preview === 'e5' && event.pair && !pivot && !held.length) {
+      // Offset along the seam so both pads stay under the same shoe.
+      const [a, b] = event.pair;
+      const shared = [before, after].some(c => {
+        if (!c || c.pivot || c.held.length || Math.abs(c.time - time) >= 0.22) return false;
+        return c.pair ? c.pair[0] === a && c.pair[1] === b : c.pads[0] === a || c.pads[0] === b;
+      });
+      if (shared) {
+        const tangent = new Vector3(pads[b].z - pads[a].z, 0, pads[a].x - pads[b].x).normalize();
+        if (tangent.x < 0 || (tangent.x === 0 && tangent.z < 0)) tangent.negate();
+        const offset = (foot === 'L' ? -1 : 1) * 0.10 * Math.min(1, centerScale);
+        contact.point.addScaledVector(tangent, offset);
+        contact.stance.addScaledVector(tangent, offset);
+      }
+    } else if (preview === 'e5' && tap && before && prior && time - prior.time < 0.42
+      && diagonalSupport(other, before, prior, event, preview) !== undefined) {
+      // A fast crossing needs depth, not a long sideways reach past the other shin.
+      const aim = pads[pad].clone().setX(pads[before.pads[0]].x + (foot === 'L' ? 0.08 : -0.08));
+      shiftContact(contact, nearestOnPanel(aim, landings[pad], contact.point.y));
+    }
     if (event.staggered) {
       // Rock toward the key being struck while keeping the shoe aligned over both pads.
       const pressure = pads[event.pads[0]].clone().sub(contact.point).normalize().multiplyScalar(0.016);
@@ -210,10 +250,10 @@ function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3
     } else {
       const settleAt = release > time && !contact.point.equals(rest.point)
         ? Math.min(time + 0.05, (time + release) / 2) : Infinity;
-      const panel = !event.pair && !pivot && release === time ? landings[event.pads[0]] : undefined;
+      const panel = !repeated && tap ? landings[pad] : undefined;
       const step = { ...contact, panel, land: time, release, rest, settleAt, pivot, staggered: event.staggered };
       steps[foot].push(step);
-      const corner = diagonalSupport(foot, event, events[other][processed[other] - 1], events[other][processed[other]]);
+      const corner = diagonalSupport(foot, event, before, after, preview, prior);
       if (panel && corner !== undefined) reserved.set(step, nearestOnPanel(pads[corner], panel, contact.point.y));
     }
   }
@@ -248,7 +288,7 @@ export class FootMotionPlanner {
   // unless the other shoe needs the same space during a pass.
   private spacePasses(): void {
     // The rail keeps PIU shoes facing forward, so allow more toe clearance.
-    const depthScale = this.preview === 'piu' ? 0.85 : 1;
+    const depthScale = this.preview === 'piu' ? 0.85 : 0.90;
     const moving = blankSample();
     const support = blankSample();
     for (const foot of ['L', 'R'] as const) {
@@ -419,7 +459,9 @@ export class FootMotionPlanner {
           if (frontPass) offsets.push([step, normal.multiplyScalar(frontPass)]);
           continue;
         }
-        let nearest = 0.21;
+        // A hold cannot slide away after landing. Leave toe room on approach.
+        const clearance = this.preview === 'e5' && step.release > step.land && step.yaw === undefined ? 0.24 : 0.21;
+        let nearest = clearance;
         let offset = 0;
         for (const phase of [0.35, 0.65]) {
           this.sample(other, MathUtils.lerp(depart, step.land, phase), 0, opposite);
@@ -429,7 +471,7 @@ export class FootMotionPlanner {
           if (gap >= nearest) continue;
           nearest = gap;
           const side = Math.sign(x * normal.x + z * normal.z) || (foot === 'L' ? -1 : 1);
-          offset = side * Math.min(0.13, (0.21 - gap) * 1.15);
+          offset = side * Math.min(0.13, (clearance - gap) * 1.15);
         }
         if (offset) offsets.push([step, normal.multiplyScalar(offset)]);
       }
@@ -607,6 +649,40 @@ export class FootMotionPlanner {
       }
     }
     return bestOffset;
+  }
+
+  // A tapered window counts footfalls, not individual arrows
+  // in a bracket. Sampling in chart time also works on seeks and slow playback.
+  sparseRelaxation(time: number): number {
+    let density = 0;
+    let holdSpace = 1;
+    const radius = 1.25;
+    let nearestTime = -Infinity;
+    let strongest = 0;
+    let second = 0;
+    for (const foot of ['L', 'R'] as const) {
+      const steps = this.steps[foot];
+      const start = Math.max(0, upperBound(steps, time - radius, step => step.land) - 1);
+      for (let i = start; i < steps.length && steps[i].land < time + radius; i++) {
+        const step = steps[i];
+        if (step.release > step.land) {
+          const gap = Math.max(step.land - time, time - step.release);
+          holdSpace = Math.min(holdSpace, MathUtils.smoothstep(gap, 0, 0.32));
+        }
+        if (step.settling || step.land <= time - radius) continue;
+        const weight = 1 - MathUtils.smoothstep(Math.abs(step.land - time), 0, radius);
+        density += weight / radius;
+        // An isolated hit or jump already has its own idle transition.
+        if (step.land === nearestTime) continue;
+        if (weight > strongest) {
+          second = strongest;
+          strongest = weight;
+          nearestTime = step.land;
+        } else second = Math.max(second, weight);
+      }
+    }
+    const run = MathUtils.smoothstep(second, 0, 0.18);
+    return 0.42 * run * holdSpace * (1 - MathUtils.smoothstep(density, 1.3, 4));
   }
 
   sample(foot: Foot, time: number, lift: number, out: FootSample): void {

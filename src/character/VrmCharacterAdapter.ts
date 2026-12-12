@@ -129,7 +129,8 @@ export class VrmCharacterAdapter implements Character {
     });
     this.fingerSets = [buildFingerSet('left', -1), buildFingerSet('right', 1)];
     this.rig = new KinematicRig(
-      { hips: get('hips'), spine: get('spine'), head: get('head'), leftLeg, rightLeg, leftArm, rightArm },
+      { hips: get('hips'), spine: get('spine'), chest: opt('chest') ?? opt('upperChest') ?? undefined,
+        head: get('head'), leftLeg, rightLeg, leftArm, rightArm },
       measureSoles(vrm, [leftLeg, rightLeg]),
       handGrip,
       relaxedArms,

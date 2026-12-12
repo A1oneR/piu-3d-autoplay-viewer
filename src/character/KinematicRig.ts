@@ -9,6 +9,7 @@ export type Limb = readonly [Object3D, Object3D, Object3D];
 export interface RigBones {
   hips: Object3D;
   spine: Object3D;
+  chest?: Object3D;
   head: Object3D;
   leftLeg: Limb;
   rightLeg: Limb;
@@ -117,9 +118,11 @@ function worldQuaternion(node: Object3D, orientation: Quaternion): void {
   node.updateWorldMatrix(false, true);
 }
 
-function rotateRest(node: Object3D, rest: Quaternion, yaw: number, pitch = 0, roll = 0): void {
+function rotateRest(node: Object3D, rest: Quaternion, yaw: number, pitch = 0, roll = 0, sideBend = 0): void {
   worldTurn.setFromAxisAngle(Y, yaw);
-  worldRotation.setFromAxisAngle(X, pitch).premultiply(worldTurn).multiply(rest);
+  worldRotation.setFromAxisAngle(X, pitch);
+  if (sideBend) worldRotation.multiply(worldTilt.setFromAxisAngle(Z, sideBend));
+  worldRotation.premultiply(worldTurn).multiply(rest);
   if (roll) worldRotation.premultiply(worldTilt.setFromAxisAngle(Z, roll));
   worldQuaternion(node, worldRotation);
 }
@@ -177,13 +180,13 @@ class Chain {
     parentPosition.applyQuaternion(parentRotation);
     pointBone(lower, this.lowerAxis, this.restSide, lower.parent!.worldToLocal(position.copy(this.result.end)), parentPosition);
     if (endOrientation === 'forearm') {
-      direction.subVectors(this.result.end, this.result.joint).normalize();
+      // Solve the palm in chest space so it turns with the arm, even when
+      // the forearm hangs almost vertically.
+      direction.subVectors(this.result.end, this.result.joint).normalize().applyAxisAngle(Y, -yaw);
       worldTurn.setFromUnitVectors(this.lowerRestDirection, direction);
       worldRotation.multiplyQuaternions(worldTurn, this.endRest);
-      if (outwardRoll) {
-        direction.set(Math.sin(yaw), 0, Math.cos(yaw));
-        worldRotation.premultiply(worldTurn.setFromAxisAngle(direction, outwardRoll));
-      }
+      if (outwardRoll) worldRotation.premultiply(worldTurn.setFromAxisAngle(Z, outwardRoll));
+      worldRotation.premultiply(worldTurn.setFromAxisAngle(Y, yaw));
       worldQuaternion(end, worldRotation);
     } else if (endOrientation) worldQuaternion(end, endOrientation);
     else rotateRest(end, this.endRest, yaw, this.leg ? 0 : -0.13);
@@ -193,6 +196,9 @@ class Chain {
 export class KinematicRig {
   private readonly hipsRest: Quaternion;
   private readonly spineRest: Quaternion;
+  private readonly chestRest?: Quaternion;
+  private readonly chestAxis = new Vector3();
+  private readonly chestUp = new Vector3();
   private readonly headRest: Quaternion;
   private readonly ll: Chain;
   private readonly rl: Chain;
@@ -218,6 +224,12 @@ export class KinematicRig {
   ) {
     this.hipsRest = bones.hips.getWorldQuaternion(new Quaternion());
     this.spineRest = bones.spine.getWorldQuaternion(new Quaternion());
+    if (bones.chest) {
+      this.chestRest = bones.chest.quaternion.clone();
+      const inverseChest = bones.chest.getWorldQuaternion(new Quaternion()).invert();
+      this.chestAxis.copy(Z).applyQuaternion(inverseChest);
+      this.chestUp.copy(Y).applyQuaternion(inverseChest);
+    }
     this.headRest = bones.head.getWorldQuaternion(new Quaternion());
 
     // In the normalized rest pose the leg plane normal is dancer-left in world coordinates.
@@ -258,7 +270,17 @@ export class KinematicRig {
     }
     let lean = pose.lean;
     let roll = 0;
-    rotateRest(spine, this.spineRest, pose.chestYaw, lean);
+    const { chest } = this.bones;
+    // The waist follows the pelvis first. Finish the turn at the rib cage,
+    // leaving the rail reach solver in control of the supported posture.
+    const twist = chest && !pose.hasRail ? (pose.chestYaw - pose.yaw) * 0.55 : 0;
+    if (chest && this.chestRest) {
+      chest.quaternion.copy(this.chestRest)
+        .multiply(worldTurn.setFromAxisAngle(this.chestUp, twist))
+        .multiply(worldTilt.setFromAxisAngle(this.chestAxis, pose.chestRoll - pose.waistRoll));
+    }
+    const bend = chest ? pose.waistRoll : (pose.waistRoll + pose.chestRoll) * 0.5;
+    rotateRest(spine, this.spineRest, pose.chestYaw - twist, lean, 0, bend);
     const gripIterations = pose.separateRails ? 8 : 4;
     for (let iteration = 0; pose.hasRail && iteration < gripIterations; iteration++) {
       const leftGap = Math.max(0, this.gripGap(this.la));
@@ -270,9 +292,9 @@ export class KinematicRig {
       if (nextLean === lean && nextRoll === roll) break;
       lean = nextLean;
       roll = nextRoll;
-      rotateRest(spine, this.spineRest, pose.chestYaw, lean, roll);
+      rotateRest(spine, this.spineRest, pose.chestYaw, lean, roll, bend);
     }
-    rotateRest(head, this.headRest, pose.chestYaw * (pose.hasRail ? 0.67 : 0.82), -0.055, roll * 0.35);
+    rotateRest(head, this.headRest, pose.chestYaw * (pose.hasRail ? 0.67 : 0.82), -0.055, roll * 0.35, pose.chestRoll * 0.3);
     const kneeYaw = pose.yaw;
     const kneeTracking = pose.hasRail ? 0 : 0.55;
     const leftDelta = Math.atan2(Math.sin(leftYaw - kneeYaw), Math.cos(leftYaw - kneeYaw));
@@ -295,8 +317,8 @@ export class KinematicRig {
       this.la.solve(0, this.handGrip?.leftRailRest);
       this.ra.solve(0, this.handGrip?.rightRailRest);
     } else {
-      this.hangArm(this.la, -1, pose.chestYaw, pose.armSwing, pose.armDrift);
-      this.hangArm(this.ra, 1, pose.chestYaw, pose.armSwing, pose.armDrift);
+      this.hangArm(this.la, -1, pose);
+      this.hangArm(this.ra, 1, pose);
     }
   }
 
@@ -367,12 +389,13 @@ export class KinematicRig {
     }
   }
 
-  private hangArm(chain: Chain, side: number, yaw: number, swing: number, drift: Vector3): void {
+  private hangArm(chain: Chain, side: number, pose: BodyPose): void {
+    const { chestYaw: yaw, armSwing: swing, armDrift: drift, armSway: sway } = pose;
     const length = chain.upperLength + chain.lowerLength;
     const pitch = (side * swing + drift.z) / length;
     const reach = length * (0.974 - Math.min(0.052, Math.max(0, -pitch) * 0.18));
     const { abduction, wristTilt } = this.relaxedArms;
-    const angle = MathUtils.degToRad(abduction);
+    const angle = MathUtils.degToRad(abduction) + Math.max(0, side * sway) * 0.65;
     const outward = reach * Math.sin(angle);
     const drop = reach * Math.cos(angle);
     chain.bones[0].getWorldPosition(chain.root);
@@ -380,7 +403,7 @@ export class KinematicRig {
       -drop * Math.cos(pitch) + drift.y, -0.025 + drop * Math.sin(pitch)).applyAxisAngle(Y, yaw);
     chain.target.copy(chain.root).add(this.armOffset);
     chain.pole.set(side * (0.68 + (abduction - defaultRelaxedArms.abduction) * 0.045), 0, 1).applyAxisAngle(Y, yaw);
-    chain.solve(yaw, 'forearm', side * MathUtils.degToRad(wristTilt));
+    chain.solve(yaw, 'forearm', side * MathUtils.degToRad(wristTilt) + sway * 0.7);
   }
 
   private placeFoot(chain: Chain, point: Vector3, sole: Sole, yaw: number): void {

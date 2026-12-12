@@ -70,8 +70,8 @@ function leg(hips: Group, side: number, accent: Material): Limb {
   return [thigh, shin, foot];
 }
 
-function arm(spine: Group, side: number, accent: Material): Limb {
-  const upper = group(spine, 'UpperArm', side * 0.225, 0.302, 0);
+function arm(chest: Group, side: number, accent: Material): Limb {
+  const upper = group(chest, 'UpperArm', side * 0.225, 0.152, 0);
   const fore = group(upper, 'Forearm', side * 0.335, 0, 0);
   const hand = group(fore, 'Hand', side * 0.322, 0, 0);
   sphere(upper, shell, 0, 0, 0, 0.079, 0.084, 0.083);
@@ -92,15 +92,16 @@ export class ProceduralCharacter implements Character {
   constructor(relaxedArms?: RelaxedArmTuning) {
     const hips = group(this.object, 'Hips', 0, 1.01, 0);
     const spine = group(hips, 'Spine', 0, 0.085, 0);
-    const head = group(spine, 'Head', 0, 0.443, 0);
+    const chest = group(spine, 'Chest', 0, 0.15, 0);
+    const head = group(chest, 'Head', 0, 0.293, 0);
     sphere(hips, suit, 0, 0.007, 0.004, 0.189, 0.114, 0.13);
     sphere(hips, shell, 0, 0.044, -0.078, 0.127, 0.061, 0.054);
     sphere(spine, suit, 0, 0.125, 0, 0.145, 0.199, 0.11);
-    sphere(spine, shell, 0, 0.221, 0, 0.208, 0.154, 0.124);
-    sphere(spine, suit, 0, 0.225, -0.09, 0.147, 0.096, 0.046);
-    box(spine, pearl, 0, 0.24, -0.138, 0.119, 0.012, 0.012);
-    box(spine, pearl, 0, 0.235, 0.116, 0.119, 0.014, 0.008);
-    capsule(spine, joint, 0.057, 0.151, 0, 0.372, 0);
+    sphere(chest, shell, 0, 0.071, 0, 0.208, 0.154, 0.124);
+    sphere(chest, suit, 0, 0.075, -0.09, 0.147, 0.096, 0.046);
+    box(chest, pearl, 0, 0.09, -0.138, 0.119, 0.012, 0.012);
+    box(chest, pearl, 0, 0.085, 0.116, 0.119, 0.014, 0.008);
+    capsule(chest, joint, 0.057, 0.151, 0, 0.222, 0);
     sphere(head, shell, 0, 0.068, 0, 0.122, 0.144, 0.112);
     sphere(head, glass, 0, 0.063, -0.064, 0.112, 0.076, 0.058);
     box(head, pearl, 0, 0.067, -0.122, 0.103, 0.012, 0.009);
@@ -110,10 +111,10 @@ export class ProceduralCharacter implements Character {
     }
     const leftLeg = leg(hips, -1, left);
     const rightLeg = leg(hips, 1, right);
-    const leftArm = arm(spine, -1, left);
-    const rightArm = arm(spine, 1, right);
+    const leftArm = arm(chest, -1, left);
+    const rightArm = arm(chest, 1, right);
     this.object.updateWorldMatrix(true, true);
-    this.rig = new KinematicRig({ hips, spine, head, leftLeg, rightLeg, leftArm, rightArm }, [sole, sole], undefined, relaxedArms);
+    this.rig = new KinematicRig({ hips, spine, chest, head, leftLeg, rightLeg, leftArm, rightArm }, [sole, sole], undefined, relaxedArms);
   }
 
   update(pose: BodyPose, delta?: number): void {

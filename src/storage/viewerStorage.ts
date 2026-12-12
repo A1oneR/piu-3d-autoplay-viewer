@@ -146,7 +146,6 @@ export interface PlaybackMedia {
   charts: File[];
   audio?: File;
   mode: Mode;
-  demo: Preview;
   title?: string;
   openedAt?: number;
 }
@@ -187,7 +186,7 @@ function toPlaybackMedia(value: unknown): PlaybackMedia | undefined {
   const saved = value as Partial<PlaybackMedia> | null | undefined;
   if (typeof saved?.id !== 'string' || !Array.isArray(saved.charts) || !saved.charts.every(file => file instanceof File)) return;
   return { id: saved.id, charts: saved.charts, audio: saved.audio instanceof File ? saved.audio : undefined,
-    mode: saved.mode === 'double' ? 'double' : 'single', demo: saved.demo === 'e5' ? 'e5' : 'piu',
+    mode: saved.mode === 'double' ? 'double' : 'single',
     title: typeof saved.title === 'string' ? saved.title : undefined,
     openedAt: Number.isFinite(saved.openedAt) ? saved.openedAt : undefined };
 }

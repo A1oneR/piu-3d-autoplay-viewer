@@ -273,7 +273,7 @@ export class KinematicRig {
       rotateRest(spine, this.spineRest, pose.chestYaw, lean, roll);
     }
     rotateRest(head, this.headRest, pose.chestYaw * (pose.hasRail ? 0.67 : 0.82), -0.055, roll * 0.35);
-    const kneeYaw = pose.hasRail ? pose.yaw * 0.68 : pose.yaw;
+    const kneeYaw = pose.yaw;
     const kneeTracking = pose.hasRail ? 0 : 0.55;
     const leftDelta = Math.atan2(Math.sin(leftYaw - kneeYaw), Math.cos(leftYaw - kneeYaw));
     const rightDelta = Math.atan2(Math.sin(rightYaw - kneeYaw), Math.cos(rightYaw - kneeYaw));
@@ -281,31 +281,26 @@ export class KinematicRig {
     const rightKneeYaw = kneeYaw + rightDelta * kneeTracking * (1 - pose.rightBracket);
     this.ll.pole.set(0, 0, -1).applyAxisAngle(Y, leftKneeYaw);
     this.rl.pole.set(0, 0, -1).applyAxisAngle(Y, rightKneeYaw);
-    if (!pose.hasRail) {
-      // Lead the moving thigh toward its key, leaving the support leg planted.
-      this.ll.pole.x += pose.leftThighSwing * (1 - pose.leftBracket) * 0.85;
-      this.rl.pole.x += pose.rightThighSwing * (1 - pose.rightBracket) * 0.85;
-      // Separate the bending planes in pelvis space while keeping both ankle targets fixed.
-      this.kneeOffset.set(pose.kneeSpread * 0.58, 0, 0).applyAxisAngle(Y, kneeYaw);
-      this.ll.pole.sub(this.kneeOffset);
-      this.rl.pole.add(this.kneeOffset);
-    }
+    // Lead the moving thigh toward its key, leaving the support leg planted.
+    this.ll.pole.x += pose.leftThighSwing * (1 - pose.leftBracket) * 0.85;
+    this.rl.pole.x += pose.rightThighSwing * (1 - pose.rightBracket) * 0.85;
+    // Separate the bending planes in pelvis space while keeping both ankle targets fixed.
+    this.kneeOffset.set(pose.kneeSpread * 0.58, 0, 0).applyAxisAngle(Y, kneeYaw);
+    this.ll.pole.sub(this.kneeOffset);
+    this.rl.pole.add(this.kneeOffset);
+    this.solveLegs(leftYaw, rightYaw, kneeYaw, delta, Boolean(pose.snap));
     if (pose.hasRail) {
-      this.leftAvoidance = this.rightAvoidance = 0;
-      this.ll.solve(leftYaw);
-      this.rl.solve(rightYaw);
       this.la.pole.set(-0.75, -0.72, 0.12);
       this.ra.pole.set(0.75, -0.72, 0.12);
       this.la.solve(0, this.handGrip?.leftRailRest);
       this.ra.solve(0, this.handGrip?.rightRailRest);
     } else {
-      this.solveFreeLegs(leftYaw, rightYaw, kneeYaw, delta, Boolean(pose.snap));
       this.hangArm(this.la, -1, pose.chestYaw, pose.armSwing, pose.armDrift);
       this.hangArm(this.ra, 1, pose.chestYaw, pose.armSwing, pose.armDrift);
     }
   }
 
-  private solveFreeLegs(leftYaw: number, rightYaw: number, kneeYaw: number, delta: number, snap: boolean): void {
+  private solveLegs(leftYaw: number, rightYaw: number, kneeYaw: number, delta: number, snap: boolean): void {
     const left = this.ll;
     const right = this.rl;
     if (snap) this.leftAvoidance = this.rightAvoidance = 0;

@@ -22,6 +22,8 @@ interface Step extends Placement {
   settling?: boolean;
   staggered?: StaggeredBracket;
   detour?: Vector3;
+  reversedExit?: boolean;
+  swingStart?: number;
 }
 
 export interface FootSample {
@@ -34,6 +36,10 @@ export interface FootSample {
   resting: number;
   yaw?: number;
   bracket: number;
+}
+
+function blankSample(): FootSample {
+  return { point: new Vector3(), stance: new Vector3(), travelYaw: 0, thighSwing: 0, support: 1, impact: 0, resting: 0, bracket: 0 };
 }
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
@@ -203,12 +209,87 @@ export class FootMotionPlanner {
       this.idle.R = this.idle.R.clone().setZ(0);
     }
     this.steps = contactSteps(chart, preview, this.idle, centerScale);
-    if (preview === 'e5') this.planDetours();
+    this.planDetours();
+    if (preview === 'piu') this.refineCrossings();
+    if (chart.mode === 'double') this.alignHorizontalBrackets();
+  }
+
+  // Check both paths together after the initial independent arcs. Avoid winding the
+  // feet around one another: a depth swap should pass through an open stance.
+  private refineCrossings(): void {
+    const moving = blankSample();
+    const other = blankSample();
+    // Route longer strides first so the short transfers adapt to the wider swing.
+    const swings = (['L', 'R'] as const).flatMap(foot => this.steps[foot].map((step, i) => ({
+      foot, i, step, distance: this.steps[foot][i - 1]?.rest.point.distanceTo(step.point) ?? 0,
+    })));
+    swings.sort((a, b) => b.distance - a.distance || a.step.land - b.step.land);
+    for (const { foot, i, step, distance } of swings) {
+      const prev = this.steps[foot][i - 1];
+      if (!prev || step.reversedExit || step.pivot || step.settling || distance < 0.08) continue;
+      const start = step.swingStart ?? departure(step, prev, distance, false);
+      if (step.land - start < 0.13 && distance < 0.5) continue;
+      const path: { delta: Vector3; arc: number }[] = [];
+      for (let k = 0; k <= 16; ++k) {
+        const t = MathUtils.lerp(start, step.land, k / 16);
+        this.sample(foot, t, 0.11, moving);
+        this.sample(foot === 'L' ? 'R' : 'L', t, 0.11, other);
+        path.push({ delta: moving.point.clone().sub(other.point), arc: Math.sin(Math.PI * k / 16) ** 2 });
+      }
+      const original = step.detour ?? new Vector3();
+      const side = foot === 'L' ? -1 : 1;
+      const score = (offset: Vector3) => {
+        let worst = 0;
+        let before = 0;
+        for (const { delta, arc } of path) {
+          const x = (delta.x + (offset.x - original.x) * arc) * side;
+          const y = delta.y + (offset.y - original.y) * arc;
+          const z = delta.z + (offset.z - original.z) * arc;
+          const gap = Math.hypot(x, y * 0.55, z);
+          worst = Math.max(worst, 0.16 - gap);
+          if (x < 0.07 && z * before < 0) worst = Math.max(worst, 0.16 - x);
+          before = z;
+        }
+        return worst + 0.15 * offset.lengthSq();
+      };
+      let best = score(original);
+      if (best < 0.045) continue;
+      for (const x of [0, 0.12, 0.24, -0.12, 0.38]) for (const z of [0, 0.14, -0.14, 0.26, -0.26]) {
+        const arc = new Vector3(side * x, 0.04, z);
+        const cost = score(arc);
+        if (cost < Math.min(0.10, best - 0.005)) {
+          step.detour = arc;
+          best = cost;
+        }
+      }
+    }
+  }
+
+  private alignHorizontalBrackets(): void {
+    // Horizontal pairs include both deck seams and the E5 front/rear pairs.
+    // Choose once at touchdown so a moving support leg cannot flip a planted shoe.
+    const support = blankSample();
+    for (const foot of ['L', 'R'] as const) {
+      const other = foot === 'L' ? 'R' : 'L';
+      for (const step of this.steps[foot]) {
+        if (step.yaw === undefined || Math.abs(Math.cos(step.yaw)) > 1e-6) continue;
+        this.sample(other, step.land, 0, support);
+        const depth = (step.point.z - support.point.z) * (foot === 'L' ? 1 : -1);
+        // A slight diagonal still spans the seam and reduces the turn between opposite brackets.
+        const direction = Math.abs(depth) < 0.04 ? Math.sign(step.yaw) : Math.sign(depth);
+        const angle = this.preview === 'e5' && Math.abs(step.point.x) > 0.04 ? Math.PI / 2
+          : MathUtils.lerp(0.78, 1.16, MathUtils.smoothstep(Math.abs(depth), 0.30, 0.68));
+        const yaw = direction * angle;
+        if (step.rest.yaw === step.yaw) step.rest.yaw = yaw;
+        step.yaw = yaw;
+      }
+    }
   }
 
   private planDetours(): void {
-    const offsets: Array<[Step, Vector3]> = [];
-    const opposite: FootSample = { point: new Vector3(), stance: new Vector3(), travelYaw: 0, thighSwing: 0, support: 1, impact: 0, resting: 0, bracket: 0 };
+    const offsets: Array<[Step, Vector3, number?]> = [];
+    const transferSupports = new Set<Step>();
+    const opposite = blankSample();
     for (const foot of ['L', 'R'] as const) {
       const other = foot === 'L' ? 'R' : 'L';
       for (const [i, step] of this.steps[foot].entries()) {
@@ -220,6 +301,18 @@ export class FootMotionPlanner {
         const distance = Math.hypot(dx, dz);
         if (distance < 0.08) continue;
         const depart = departure(step, previous, distance, false);
+        const reversed = this.preview === 'piu' && this.planReversedExit(foot, from, step, depart, opposite);
+        if (reversed) {
+          step.reversedExit = true;
+          offsets.push([step, reversed]);
+          continue;
+        }
+        const transfer = this.planStaggeredExit(foot, previous, step, depart, opposite);
+        if (transfer) {
+          offsets.push([step, transfer.offset, transfer.start]);
+          transferSupports.add(transfer.support);
+          continue;
+        }
         const exit = this.planDiagonalExit(foot, previous, step, depart, opposite);
         if (exit) {
           offsets.push([step, exit]);
@@ -247,7 +340,79 @@ export class FootMotionPlanner {
       }
     }
     // Estimate all crossings from the same paths before applying the sideways offsets.
-    for (const [step, offset] of offsets) step.detour = offset;
+    for (const [step, offset, start] of offsets) {
+      // A large front pass on the incoming support can occupy the space reserved for the exiting foot.
+      if (transferSupports.has(step) && !offset.y && offset.length() > 0.18) continue;
+      step.detour = offset;
+      step.swingStart = start;
+    }
+  }
+
+  // The last swing out of a cross can start after the feet have already swapped depth.
+  // Keep the exiting leg on its entry side until it has cleared the supporting shin.
+  private planReversedExit(foot: Foot, from: Vector3, step: Step, depart: number, opposite: FootSample): Vector3 | undefined {
+    const other = foot === 'L' ? 'R' : 'L';
+    const outside = foot === 'L' ? -1 : 1;
+    if ((step.point.x - from.x) * outside < 0.20 || step.land - depart < 0.15) return;
+    this.sample(other, depart, 0, opposite);
+    if ((from.x - opposite.point.x) * outside > -0.18) return;
+    const aligned = Math.abs(from.z - opposite.point.z) < 0.065 && (from.x - opposite.point.x) * outside < -0.34;
+    this.sample(other, step.land, 0, opposite);
+    if ((step.point.x - opposite.point.x) * outside < -0.03) return;
+    const endDepth = step.point.z - opposite.point.z;
+
+    if (Math.abs(endDepth) < 0.10) return;
+    const moving = blankSample();
+    for (let i = 0; i <= 8; i++) {
+      const t = depart - i * 0.02;
+      this.sample(other, t, 0, opposite);
+      this.sample(foot, t, 0, moving);
+      if ((moving.point.x - opposite.point.x) * outside > 0) break;
+      const depth = (moving.point.z - opposite.point.z) * Math.sign(endDepth);
+      if (aligned && depth > 0.08 && (moving.point.x - opposite.point.x) * outside < -0.28) {
+        return new Vector3(outside * 0.12, 0.04, Math.sign(endDepth) * 0.14);
+      }
+      if (depth < -0.12 && (moving.point.x - opposite.point.x) * outside < -0.18) {
+        return new Vector3(outside * 0.12, 0.04, -Math.sign(endDepth) * 0.32);
+      }
+    }
+  }
+
+  private planStaggeredExit(foot: Foot, previous: Step | undefined, step: Step, depart: number,
+    opposite: FootSample): { offset: Vector3; start: number; support: Step } | undefined {
+    if (!previous || previous.release !== previous.land || previous.settling || step.yaw !== undefined) return;
+    const other = foot === 'L' ? 'R' : 'L';
+    const inside = foot === 'L' ? 1 : -1;
+    const from = previous.rest.point;
+    const dx = step.point.x - from.x;
+    const dz = step.point.z - from.z;
+    if (dx * inside > -0.13 || Math.abs(dz) < 0.13) return;
+
+    const steps = this.steps[other];
+    const supportIndex = upperBound(steps, depart, contact => contact.land);
+    const support = steps[supportIndex];
+    if (!support || support.yaw !== undefined || support.settling || support.pivot || support.land > step.land - 0.07) return;
+    const width = (from.x - support.point.x) * inside;
+    const landingWidth = (step.point.x - support.point.x) * inside;
+    if (width < 0.24 || landingWidth < 0.08 || landingWidth > 0.18) return;
+    const earlierSupport = steps[supportIndex - 2];
+    const lastSupport = steps[supportIndex - 1];
+    // Use the wider route for close transfers when the incoming foot is already changing sides.
+    if (width < 0.29 && (!earlierSupport || !lastSupport || Math.abs(lastSupport.point.x - earlierSupport.rest.point.x) < 0.06)) return;
+
+    this.sample(other, previous.land, 0, opposite);
+    const startDepth = from.z - opposite.point.z;
+    const arrivalDepth = step.point.z - support.point.z;
+    // The feet swap depth while the arriving support foot stays on the crossed side.
+    if ((from.x - opposite.point.x) * inside > 0.22 || Math.abs(startDepth) < 0.09
+      || arrivalDepth * Math.sign(startDepth) > -0.19) return;
+
+    // Start the arc earlier so there is time to pass around the outside before landing.
+    const tapRecovery = previous.land + Math.min(0.034, (step.land - previous.land) * 0.16);
+    const outward = -inside * Math.min(0.24, width * 0.82);
+    const closeClearance = 0.04 * (1 - MathUtils.smoothstep(width, 0.27, 0.29));
+    const around = Math.sign(startDepth) * (Math.min(0.30, Math.abs(arrivalDepth) + 0.06) + closeClearance);
+    return { start: Math.max(tapRecovery, depart - 0.045), offset: new Vector3(outward, 0.16, around), support };
   }
 
   private planDiagonalExit(foot: Foot, previous: Step | undefined, step: Step, depart: number, opposite: FootSample): Vector3 | undefined {
@@ -262,7 +427,11 @@ export class FootMotionPlanner {
     this.sample(other, previous.land, 0, opposite);
     const startDepth = previous.rest.stance.z - opposite.stance.z;
     const side = Math.sign(startDepth);
-    if ((previous.rest.stance.x - opposite.stance.x) * inside < 0.16 || Math.abs(startDepth) < 0.12) return;
+    const startWidth = (previous.rest.stance.x - opposite.stance.x) * inside;
+    this.sample(other, depart, 0, opposite);
+    // The other foot may have moved inward since this foot last landed.
+    const departureWidth = (from.x - opposite.point.x) * inside;
+    if (Math.abs(startDepth) < 0.12) return;
     this.sample(other, step.land, 0, opposite);
     if ((step.stance.x - opposite.stance.x) * inside > -0.12 || (step.stance.z - opposite.stance.z) * side > -0.12) return;
 
@@ -279,15 +448,30 @@ export class FootMotionPlanner {
       const y = MathUtils.lerp(from.y, step.point.y, mix) + referenceLift * stride * liftArc ** 1.5 - opposite.point.y;
       return { x, y, z, arc: liftArc ** 2 };
     });
-    if (!samples.some(({ x, z }) => x * inside > 0.09 && z * side < -0.045)) return;
+    const wideCross = startWidth >= 0.16 && samples.some(({ x, z }) => x * inside > 0.09 && z * side < -0.045);
+    // On overlapping swings the support can move inward after departure, even from an uncrossed pose.
+    const crossingClearance = startWidth >= 0.16 ? 0.13 : 0.09;
+    const closePass = samples.some(({ x, z }) => x * inside > 0 && z * side < 0 && Math.hypot(x, z) < crossingClearance);
+    if (!wideCross && !closePass) return;
 
     // Clear the support leg on the original depth side before moving across to the new panel.
     // The offset vanishes at both ends of the swing, leaving the two contacts intact.
-    const outward = -inside * Math.min(0.09, Math.abs(dx) * 0.35);
-    const around = side * Math.min(0.20, Math.abs(dz) * 0.67);
-    const clearance = Math.min(0.08, Math.abs(dz) * 0.30);
-    if (samples.some(({ x, y, z, arc }) => Math.hypot(x + outward * arc, y + clearance * arc, z + around * arc) < 0.115)) return;
-    return new Vector3(outward, clearance, around);
+    const lateralRoom = MathUtils.smoothstep(departureWidth, 0.10, 0.14);
+    // The knees bend toward the screen, so a wide exit toward the rear needs more room on the screen side.
+    const exitsToRear = wideCross && side < 0 && dz > 0;
+    const outwardLimit = exitsToRear ? 0.04 : wideCross ? 0.09 : 0.045 * lateralRoom;
+    const outward = -inside * Math.min(outwardLimit, Math.abs(dx) * 0.35);
+    const depthLimit = exitsToRear ? 0.24 : wideCross ? 0.20 : 0.135;
+    const around = side * Math.min(depthLimit, Math.abs(dz) * (exitsToRear ? 0.92 : 0.67));
+    const clearance = exitsToRear ? 0.12 : wideCross ? Math.min(0.08, Math.abs(dz) * 0.30) : MathUtils.lerp(0.12, 0.09, lateralRoom);
+    const fits = (offset: Vector3): boolean => samples.every(({ x, y, z, arc }) =>
+      Math.hypot(x + offset.x * arc, y + offset.y * arc, z + offset.z * arc) >= 0.11);
+    const offset = new Vector3(outward, clearance, around);
+    if (fits(offset)) return offset;
+
+    // If the lateral sweep is too close to the other ankle, lift and circle in depth instead.
+    offset.set(0, 0.12, side * Math.min(0.12, Math.abs(dz) * 0.67));
+    return fits(offset) ? offset : undefined;
   }
 
   private planFrontPass(from: Vector3, step: Step, depart: number, foot: Foot, normal: Vector3, opposite: FootSample): number | undefined {
@@ -364,14 +548,14 @@ export class FootMotionPlanner {
     const interval = prev ? next.land - prev.land : Infinity;
     const followsTap = prev && !prev.settling && prev.release === prev.land;
     const repeatLift = followsTap ? (interval <= 0.68 ? 0.38 : distance < 0.025 ? 0.25 : 0) : 0;
-    const depart = departure(next, prev, distance, pivot);
+    const depart = next.swingStart ?? departure(next, prev, distance, pivot);
     if (time < depart) return;
 
     const phase = (time - depart) / (next.land - depart);
     const mix = smooth(phase);
     const verticalArc = Math.sin(phase * Math.PI);
     let lateralLead = 0;
-    if (this.preview === 'e5' && !pivot) {
+    if (!pivot) {
       const travelX = next.stance.x - out.stance.x;
       const travelZ = next.stance.z - out.stance.z;
       out.travelYaw = -Math.atan2(travelX, 0.24 + Math.abs(travelZ)) * verticalArc;

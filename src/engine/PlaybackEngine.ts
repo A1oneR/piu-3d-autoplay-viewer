@@ -38,6 +38,10 @@ export class PlaybackEngine {
     return Math.max(this.chartEnd, this.audio?.duration ?? 0);
   }
 
+  get hasAudio(): boolean {
+    return Boolean(this.audio);
+  }
+
   get canAutoplay(): boolean {
     return !this.audio || this.context?.state === 'running' || navigator.userActivation?.hasBeenActive === true;
   }
@@ -79,9 +83,10 @@ export class PlaybackEngine {
     }
   }
 
-  async decodeAudio(file: File): Promise<AudioBuffer> {
+  async decodeAudio(source: File | ArrayBuffer): Promise<AudioBuffer> {
     this.context ??= new AudioContext();
-    const buffer = await this.context.decodeAudioData(await file.arrayBuffer());
+    const bytes = source instanceof ArrayBuffer ? source.slice(0) : await source.arrayBuffer();
+    const buffer = await this.context.decodeAudioData(bytes);
     if (this.playing && this.context.state !== 'running') await this.context.resume();
     return buffer;
   }

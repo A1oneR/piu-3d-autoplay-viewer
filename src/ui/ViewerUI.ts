@@ -530,8 +530,6 @@ export class ViewerUI {
     byId(this.root, 'stage-mode').textContent = preview === 'e5'
       ? (chart.mode === 'single' ? 'E舞成名 / 单板' : 'E舞成名 / 双板')
       : (chart.mode === 'single' ? 'SINGLE / 5 KEYS' : 'DOUBLE / 10 KEYS');
-    const demoButton = byId(this.root, 'reset-demo');
-    demoButton.firstChild!.textContent = preview === 'e5' ? '载入封键示范 ' : '载入内置 Demo ';
     const names = preview === 'e5' ? ['左后', '左前', '中心', '右前', '右后'] : PAD_NAMES;
     this.padButtons.replaceChildren();
     this.debugButtons.length = 0;

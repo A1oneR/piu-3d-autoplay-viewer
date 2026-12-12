@@ -116,21 +116,12 @@ export class MotionController {
     const y = (hasRail ? PAD_TOP : E5_PAD_TOP) + MathUtils.lerp(playingHeight, 0.99, resting);
     hip.set(MathUtils.lerp(hip.x, x, follow), MathUtils.lerp(hip.y, y, follow), MathUtils.lerp(hip.z, z, follow));
 
-    const dx = r.x - l.x;
+    this.updateHeading(time, dt);
     const dz = r.z - l.z;
     if (!hasRail) {
-      this.updateFreeHeading(time, dt);
       this.pose.leftFootYaw = this.freeFootYaw(this.left, 1, dt, this.pose.leftFootYaw);
       this.pose.rightFootYaw = this.freeFootYaw(this.right, -1, dt, this.pose.rightFootYaw);
     } else {
-      this.pose.kneeSpread = 0;
-      // With nearly coincident Z, keep the preceding crossover side while holding the rail.
-      if (span > 0.035 && (dx >= 0 || Math.abs(dz) > 0.045 || this.snap)) {
-        this.yawTarget = MathUtils.clamp(-Math.atan2(dz, dx), -1.13, 1.13);
-      }
-      const twist = this.yawTarget * this.tuning.twist;
-      this.pose.yaw = MathUtils.lerp(this.pose.yaw, twist, follow);
-      this.pose.chestYaw = MathUtils.lerp(this.pose.chestYaw, twist * 0.42, follow);
       this.pose.leftFootYaw = this.left.yaw;
       this.pose.rightFootYaw = this.right.yaw;
     }
@@ -153,7 +144,7 @@ export class MotionController {
     return this.pose;
   }
 
-  private updateFreeHeading(time: number, dt: number): void {
+  private updateHeading(time: number, dt: number): void {
     const width = this.right.stance.x - this.left.stance.x;
     const depth = this.right.stance.z - this.left.stance.z;
     this.planner.sample('L', time + 0.12, this.tuning.lift, this.aheadLeft);
@@ -198,7 +189,7 @@ export class MotionController {
     pose.yaw = this.snap ? target : pose.yaw + MathUtils.clamp(turn * follow, -limit, limit);
 
     const lead = MathUtils.clamp(turn * 0.20, -0.14, 0.14);
-    const chest = MathUtils.clamp(pose.yaw * MathUtils.lerp(0.70, 0.88, crossed) + lead, -1.16, 1.16);
+    const chest = pose.hasRail ? pose.yaw * 0.42 : MathUtils.clamp(pose.yaw * MathUtils.lerp(0.70, 0.88, crossed) + lead, -1.16, 1.16);
     pose.chestYaw = this.snap ? chest : pose.chestYaw + angleDelta(pose.chestYaw, chest) * follow;
   }
 
@@ -206,13 +197,17 @@ export class MotionController {
     const natural = this.pose.yaw + toeOut * 0.14 + foot.travelYaw * this.tuning.twist * 0.28;
     let target = natural;
     if (foot.yaw !== undefined && foot.bracket > 0) {
-      // A brace has two valid orientations. Pick the toe/heel assignment that continues the incoming pose.
-      const reference = this.snap ? natural : previous ?? natural;
       const forward = angleDelta(natural, foot.yaw) * foot.bracket;
-      const reverse = angleDelta(natural, foot.yaw + Math.PI) * foot.bracket;
-      const forwardCost = Math.abs(angleDelta(reference, natural + forward)) + Math.abs(forward) * 0.12;
-      const reverseCost = Math.abs(angleDelta(reference, natural + reverse)) + Math.abs(reverse) * 0.12;
-      target += forwardCost <= reverseCost ? forward : reverse;
+      if (this.chart.mode === 'double') {
+        // Use the planned toe direction even when entering from a different pose or seeking.
+        target += forward;
+      } else {
+        const reference = this.snap ? natural : previous ?? natural;
+        const reverse = angleDelta(natural, foot.yaw + Math.PI) * foot.bracket;
+        const forwardCost = Math.abs(angleDelta(reference, natural + forward)) + Math.abs(forward) * 0.12;
+        const reverseCost = Math.abs(angleDelta(reference, natural + reverse)) + Math.abs(reverse) * 0.12;
+        target += forwardCost <= reverseCost ? forward : reverse;
+      }
     }
     if (this.snap || previous === undefined) return target;
     const limit = 14 * dt;

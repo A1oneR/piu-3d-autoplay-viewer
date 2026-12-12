@@ -5,7 +5,7 @@ import { ProceduralCharacter } from './character/ProceduralCharacter';
 import type { VrmCharacterAdapter } from './character/VrmCharacterAdapter';
 import { builtinAvatars, defaultRelaxedArms, loadBuiltinAvatarData } from './character/avatars';
 import type { AvatarSelection, BuiltinAvatar, RelaxedArmTuning } from './character/avatars';
-import { demoChart, e5DemoChart } from './engine/demo';
+import { demoChart } from './engine/demo';
 import { e5Footwork } from './engine/e5Footwork';
 import { parseChart } from './engine/parseChart';
 import { convertSsc, readSm, readSsc } from './engine/parseSsc';
@@ -44,7 +44,6 @@ interface ChartEntry {
 type PlaybackResume = { media: PlaybackMedia; checkpoint?: PlaybackCheckpoint; mode?: Mode };
 
 const charts = { single: demoChart('single'), double: demoChart('double') };
-const e5Demos = { single: e5DemoChart('single'), double: e5DemoChart('double') };
 const preferences = readPreferences();
 const arms: Record<AvatarSelection, RelaxedArmTuning> = {
   default: { ...defaultRelaxedArms }, vrm: { ...defaultRelaxedArms }, ...preferences.armTuning,
@@ -66,6 +65,11 @@ let starting = false;
 let currentSsc: SscSelection | undefined;
 let currentEntry: ChartEntry = { chart: charts.single };
 let currentAudio: File | undefined;
+let demoAudioCleared = false;
+let demoAudioToken = 0;
+let demoAudioBuffer: AudioBuffer | undefined;
+let demoAudioPromise: Promise<AudioBuffer | undefined> | undefined;
+const DEMO_AUDIO_LABEL = 'Neon Footwork (140 BPM Trance)';
 let playbackMedia: PlaybackMedia | undefined;
 let mediaWrite = Promise.resolve(true);
 let checkpointTime = 0;
@@ -169,10 +173,12 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
   character: selection => { void changeAvatar(selection); },
   demo: () => {
     ++loads.chart;
+    demoAudioCleared = false;
     ui.cancelSscChoice();
     delete imported[player.chart.mode];
-    clearAudio();
-    applyChart({ chart: (preview === 'e5' ? e5Demos : charts)[player.chart.mode] });
+    ++loads.audio;
+    assignAudio();
+    applyChart({ chart: charts[player.chart.mode] });
     void rememberPlayback();
     ui.message('内置 Demo 已就绪');
   },
@@ -200,7 +206,7 @@ try {
 }
 
 motion.setE5CenterScale(appliedCenterScale);
-applyChart({ chart: (preview === 'e5' ? e5Demos : charts).single });
+applyChart({ chart: charts.single });
 const restoringPlayback = restorePlayback();
 window.addEventListener('pagehide', () => checkpointPlayback());
 document.addEventListener('visibilitychange', () => { if (document.hidden) checkpointPlayback(); });
@@ -233,7 +239,9 @@ function frame(now: number): void {
   }
 
   if (stage) {
-    character.update(motion.sample(time, delta), delta);
+    // Keep turns and knee avoidance in step with the chart during slow motion.
+    const poseDelta = wasPlaying ? delta * player.rate : delta;
+    character.update(motion.sample(time, poseDelta), poseDelta);
     stage.render(time, active, combo);
   }
   highway.render(time, active);
@@ -246,6 +254,7 @@ async function play(): Promise<void> {
   if (starting) return;
   starting = true;
   try {
+    if (isDemoAudioActive() && !demoAudioCleared && !player.hasAudio) await syncDemoAudio();
     if (player.time >= player.duration) motion.reset();
     await player.play();
     checkpointPlayback();
@@ -264,6 +273,7 @@ function applyChart(entry: ChartEntry, keepTimeline = false): void {
   currentSsc = ssc;
   showPreview(chart);
   ui.setSscDifficulty(ssc?.source.file.difficulties, ssc?.index, ssc?.source.file.format);
+  void syncDemoAudio();
 }
 
 function checkpointPlayback(): boolean {
@@ -276,14 +286,13 @@ async function rememberPlayback(touch = false): Promise<boolean> {
   const files = currentEntry.files ?? noChartFiles;
   if (!playbackMedia && !files.length && !currentAudio) return true;
   const mode = player.chart.mode;
-  const demo = player.chart === e5Demos[mode] ? 'e5' : 'piu';
   if (!touch && playbackMedia && playbackMedia.charts === files && playbackMedia.audio === currentAudio
-    && playbackMedia.mode === mode && playbackMedia.demo === demo) {
+    && playbackMedia.mode === mode) {
     const checkpoint = checkpointPlayback();
     return (await mediaWrite) && checkpoint;
   }
-  const id = currentEntry.songId ?? `demo-${demo}-${mode}`;
-  const media: PlaybackMedia = { id, charts: files, audio: currentAudio, mode, demo, title: player.chart.title, openedAt: Date.now() };
+  const id = currentEntry.songId ?? `demo-piu-${mode}`;
+  const media: PlaybackMedia = { id, charts: files, audio: currentAudio, mode, title: player.chart.title, openedAt: Date.now() };
   playbackMedia = media;
   const checkpoint = checkpointPlayback();
   mediaWrite = mediaWrite.then(async () => {
@@ -299,7 +308,7 @@ async function restorePlayback(): Promise<void> {
   const media = await readPlaybackMedia();
   if (!media || chart !== loads.chart || audio !== loads.audio) return;
   const checkpoint = readCheckpoint(media.id);
-  if (!media.charts.length) applyChart({ chart: (media.demo === 'e5' ? e5Demos : charts)[media.mode] });
+  if (!media.charts.length) applyChart({ chart: charts[media.mode] });
   const files = media.audio ? [...media.charts, media.audio] : media.charts;
   await loadFiles(files, { media, checkpoint });
 }
@@ -325,7 +334,7 @@ function showPreview(chart: Chart, current?: Chart): void {
   refreshFootwork(chart, current);
   stage?.setMode(chart.mode, preview);
   manualPads.fill(false);
-  ui.setChart(chart, chart === charts[chart.mode] || chart === e5Demos[chart.mode], preview);
+  ui.setChart(chart, chart === charts[chart.mode], preview);
 }
 
 function chartFootEdits(chart: Chart): Map<number, Foot | null> {
@@ -444,7 +453,7 @@ function switchMode(mode: Mode): void {
     void openRecent(remembered.songId, mode);
     return;
   }
-  applyChart(remembered ?? { chart: (preview === 'e5' ? e5Demos : charts)[mode] });
+  applyChart(remembered ?? { chart: charts[mode] });
   void rememberPlayback();
   ui.message(remembered ? `已切换到 ${remembered.chart.title}` : '内置 Demo 已就绪');
 }
@@ -546,12 +555,56 @@ async function changeAvatar(selection: AvatarSelection): Promise<void> {
   }
 }
 
+function isDemoAudioActive(): boolean {
+  return currentEntry.chart === charts[currentEntry.chart.mode] && !currentAudio;
+}
+
+function loadDemoAudioBuffer(): Promise<AudioBuffer | undefined> {
+  if (demoAudioBuffer) return Promise.resolve(demoAudioBuffer);
+  if (demoAudioPromise) return demoAudioPromise;
+  demoAudioPromise = (async () => {
+    try {
+      const { default: dataUrl } = await import('./assets/neon-footwork-demo.mp3?inline');
+      const comma = dataUrl.indexOf(',');
+      const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      const decoded = await player.decodeAudio(bytes.buffer);
+      demoAudioBuffer = decoded;
+      return decoded;
+    } catch {
+      demoAudioPromise = undefined;
+      return undefined;
+    }
+  })();
+  return demoAudioPromise;
+}
+
+async function syncDemoAudio(): Promise<void> {
+  const token = ++demoAudioToken;
+  if (!isDemoAudioActive() || demoAudioCleared) {
+    if (!currentAudio && player.hasAudio) {
+      player.setAudio(undefined);
+      ui.setAudio(undefined);
+    }
+    return;
+  }
+  const buffer = await loadDemoAudioBuffer();
+  if (token !== demoAudioToken || !isDemoAudioActive() || demoAudioCleared || !buffer) return;
+  if (!player.hasAudio) player.setAudio(buffer);
+  ui.setAudio(DEMO_AUDIO_LABEL);
+}
+
 function clearAudio(): void {
+  demoAudioCleared = true;
+  ++demoAudioToken;
   ++loads.audio;
   assignAudio();
 }
 
 function assignAudio(file?: File, buffer?: AudioBuffer): void {
+  if (file) ++demoAudioToken;
   currentAudio = file;
   player.setAudio(buffer);
   ui.setAudio(file?.name);

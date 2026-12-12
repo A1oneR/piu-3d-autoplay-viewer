@@ -4,7 +4,7 @@
 
 [Open the English demo](https://a1oner.github.io/piu-3d-autoplay-viewer/?lang=en) and press **Play**. The built-in **Neon Footwork** track runs at 140 BPM. Try the Single and Double charts to see alternating runs, jumps, crossovers and holds.
 
-Watch a dancer perform a five-panel or ten-panel chart, compare footwork across difficulties, then edit and export the steps. Choose between Pump It Up (PIU) with bars and E5 (E舞成名) without bars. Use **English** or **中文** next to the logo to switch languages during playback. The browser remembers your choice.
+Watch a dancer perform a five-panel or ten-panel chart, compare footwork across difficulties, then edit and export the steps. Choose between Pump It Up (PIU) with bars and E5 (E舞成名) without bars. Use **English** or **中文** next to the logo to switch languages during playback. Your manual choice takes priority on future visits. Until you choose, the viewer uses the link’s `?lang=en` or `?lang=zh` setting if present. Otherwise, it uses Chinese for Chinese browser locales and English for all others.
 
 ## Run locally
 
@@ -55,7 +55,7 @@ The viewer estimates unmarked steps from travel distance and alternating feet. I
 - Drag the stage to orbit and scroll to zoom. PIU Double has separate bars for P1 and P2. E5 has a diamond-shaped center and four surrounding panels. The dancer’s arms swing with each turn and weight shift. Platform dimensions are scaled for animation.
 - Open **Motion** to adjust foot lift, smoothing and hip rotation, or test individual panels. E5 also offers arm spread, wrist tilt and center size. The browser stores arm settings per built-in avatar and shares the center size across Single and Double.
 - **By pad** colors the rear arrows blue and the center yellow, with L/R labels. **By foot** uses a different color for each foot. Both displays share the palette. **Screen** toggles the arcade display independently.
-- Single uses about one third of the screen on the left or right. Double centers all ten lanes across three quarters of the screen. Adjust **Screen distance** from 0.90 to 2.20 m from the center of the platform.
+- By default, Single uses the left third of the screen and Double uses the middle three quarters. Both modes offer left, center and right alignment. Open **Layout** to drag the lanes in the preview, resize from the bottom right or fine-tune the rectangle with sliders. Reduce the height first to move vertically. Single and Double save layouts separately. **Reset** affects only the current mode. Adjust **Screen distance** from 0.90 to 2.20 m from the center of the platform.
 - **Chart speed** and **Screen speed** independently control scrolling from 0.25× to 8.0×. At 1.0× the arcade screen shows about 4.8 seconds ahead. Use the bottom player to change the speed of the music and animation.
 
 ## Avatars and saved sessions

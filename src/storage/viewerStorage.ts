@@ -6,7 +6,8 @@ import { loopSelection } from '../engine/LoopRange';
 import type { PlaybackSnapshot } from '../engine/PlaybackEngine';
 import type { Mode, Preview } from '../scene/layout';
 import { arcadeDistanceRange, e5CenterRange } from '../scene/layout';
-import type { ArcadeSide } from '../ui/NoteHighway';
+import { laneRect } from '../scene/arcadeLayout';
+import type { ArcadeLayouts } from '../scene/arcadeLayout';
 
 const preferencesKey = 'piu-viewer:preferences:v1';
 const avatarStore = 'avatars';
@@ -20,7 +21,7 @@ export interface ViewerPreferences {
   avatar: AvatarSelection;
   preview?: Preview;
   manualPreview: boolean;
-  arcadeSide: ArcadeSide;
+  arcadeLayouts: ArcadeLayouts;
   arcadeDistance: number;
   scrollRate: number;
   arcadeScrollRate: number;
@@ -34,7 +35,7 @@ function readJSON(key: string): unknown {
 }
 
 export function readPreferences(): ViewerPreferences {
-  const stored = readJSON(preferencesKey) as Partial<ViewerPreferences> | null | undefined;
+  const stored = readJSON(preferencesKey) as (Partial<ViewerPreferences> & { arcadeSide?: string }) | null | undefined;
   const { avatar, preview, manualPreview, arcadeSide, arcadeDistance, scrollRate, arcadeScrollRate, armTuning, e5CenterScale } = stored ?? {};
   const clamp = (value: unknown, min: number, max: number, fallback: number): number =>
     typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
@@ -48,7 +49,10 @@ export function readPreferences(): ViewerPreferences {
     avatar: avatar === 'vrm' || (typeof avatar === 'string' && hasBuiltinAvatar(avatar)) ? avatar : 'default',
     preview: preview === 'piu' || preview === 'e5' ? preview : undefined,
     manualPreview: manualPreview === true || (manualPreview === undefined && (preview === 'piu' || preview === 'e5')),
-    arcadeSide: arcadeSide === 'right' ? 'right' : 'left',
+    arcadeLayouts: {
+      single: laneRect('single', stored?.arcadeLayouts?.single, arcadeSide === 'right'),
+      double: laneRect('double', stored?.arcadeLayouts?.double),
+    },
     arcadeDistance: clamp(arcadeDistance, arcadeDistanceRange.min, arcadeDistanceRange.max, arcadeDistanceRange.initial),
     scrollRate: speed(scrollRate, 1),
     arcadeScrollRate: speed(arcadeScrollRate, speed(scrollRate, 1)),

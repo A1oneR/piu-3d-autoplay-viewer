@@ -322,3 +322,35 @@ html:lang(en) .imports { flex-wrap: wrap; }
   .combo { flex-direction: column; align-items: center; gap: 0; }
   .combo output { font-size: 17px; }
 }
+
+#layout-open { pointer-events: auto; min-height: 34px; background: #191427e8; }
+#lane-layout {
+  position: fixed; inset: 12vh 2vw auto auto; margin: 0; width: min(270px, 96vw);
+  max-height: 82svh; overflow-y: auto; pointer-events: auto; padding: 14px;
+  border: 1px solid #56446f; border-radius: 14px; background: #1c192b; color: inherit;
+  box-shadow: 0 12px 48px #06050ec9;
+}
+#lane-layout header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+#lane-layout h2 { flex: 1; }
+#lane-layout header .tool { padding: 0 8px; min-height: 26px; }
+#lane-layout p { font-size: 11px; line-height: 1.5; color: var(--muted); margin: 8px 0; }
+#lane-layout input:disabled { opacity: .4; cursor: default; }
+#layout-preview {
+  position: relative; aspect-ratio: 640 / 432; border-radius: 5px; background: #0e0d19;
+  outline: 1px solid #413951;
+}
+#layout-rect {
+  position: absolute; cursor: grab; touch-action: none; user-select: none;
+  background: linear-gradient(to right, #b6a1ee60 1px, #45365e 1px);
+  box-shadow: inset 0 0 0 1px var(--violet); border-radius: 3px;
+}
+#layout-rect:active { cursor: grabbing; }
+#layout-rect::before { content: ''; position: absolute; inset: 9% 5% auto; height: 2px; background: var(--cyan); }
+#layout-rect i {
+  position: absolute; bottom: 0; right: 0; width: 24px; height: 24px; cursor: nwse-resize;
+  background: linear-gradient(135deg, transparent 60%, #d7c2ff 61%); border-radius: 0 0 3px 0;
+}
+@media (max-width: 760px) {
+  #lane-layout { inset: auto 2vw 2vh auto; max-height: 58svh; }
+  #layout-preview { max-width: 170px; margin-inline: auto; }
+}

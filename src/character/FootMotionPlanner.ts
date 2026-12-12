@@ -21,6 +21,7 @@ interface Step extends Placement {
   pivot?: boolean;
   settling?: boolean;
   staggered?: StaggeredBracket;
+  panel?: readonly PadVertex[];
   detour?: Vector3;
   reversedExit?: boolean;
   swingStart?: number;
@@ -132,6 +133,24 @@ function supportAt(time: number, idle: Vector3, pads: readonly Vector3[], previo
   return support.clone().lerp(aim, 0.86 * MathUtils.smoothstep(time, next.time - lead, next.time));
 }
 
+// A front-to-back diagonal needs the rear half of the centre key clear
+// before the swinging foot passes behind the support.
+function diagonalSupport(foot: Foot, event: FootContact, before?: FootContact, after?: FootContact): number | undefined {
+  const center = event.pads[0];
+  if (center % 5 !== 2 || !before || !after) return;
+  if ([before, event, after].some(c => c.pads.length !== 1 || c.pair || c.pivot || c.settling || c.release !== c.time)) return;
+  if (before.time >= event.time || after.time <= event.time
+    || event.time - before.time > 0.32 || after.time - event.time > 0.32) return;
+  const side = foot === 'R' ? 1 : -1;
+  if (before.pads[0] === center - side && after.pads[0] === center + 2 * side) return center + side;
+}
+
+function shiftContact(step: Step, target: Vector3): void {
+  // E5 stance blends 34% contact and 66% pad centre. PIU shares the contact vector.
+  if (step.stance !== step.point) step.stance.addScaledVector(target.clone().sub(step.point), 0.34);
+  step.point.copy(target);
+}
+
 function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3>, centerScale: number): Record<Foot, Step[]> {
   const pads = (preview === 'piu' ? PAD_POSITIONS : E5_PADS)[chart.mode];
   const landings = pads.map((_, index) => landingOutline(preview, chart.mode, index, 0.054, centerScale));
@@ -157,6 +176,7 @@ function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3
   const contacts = (foot: Foot) => footContacts(chart.notes.filter(note => note.foot === foot), preview);
   const events = { L: contacts('L'), R: contacts('R') };
   const queue = feet.flatMap(foot => events[foot].map(event => ({ foot, event }))).sort((a, b) => a.event.time - b.event.time);
+  const reserved = new Map<Step, Vector3>();
   const processed = { L: 0, R: 0 };
   const steps: Record<Foot, Step[]> = { L: [], R: [] };
   for (const { foot, event } of queue) {
@@ -190,8 +210,17 @@ function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3
     } else {
       const settleAt = release > time && !contact.point.equals(rest.point)
         ? Math.min(time + 0.05, (time + release) / 2) : Infinity;
-      steps[foot].push({ ...contact, land: time, release, rest, settleAt, pivot, staggered: event.staggered });
+      const panel = !event.pair && !pivot && release === time ? landings[event.pads[0]] : undefined;
+      const step = { ...contact, panel, land: time, release, rest, settleAt, pivot, staggered: event.staggered };
+      steps[foot].push(step);
+      const corner = diagonalSupport(foot, event, events[other][processed[other] - 1], events[other][processed[other]]);
+      if (panel && corner !== undefined) reserved.set(step, nearestOnPanel(pads[corner], panel, contact.point.y));
     }
+  }
+  // Apply after ordinary contacts are placed so later holds keep their original anchor.
+  for (const [step, target] of reserved) {
+    shiftContact(step, target);
+    step.panel = undefined; // Keep the clearance during the general spacing pass.
   }
   return steps;
 }
@@ -211,7 +240,73 @@ export class FootMotionPlanner {
     this.steps = contactSteps(chart, preview, this.idle, centerScale);
     this.planDetours();
     if (preview === 'piu') this.refineCrossings();
+    this.spacePasses();
     if (chart.mode === 'double') this.alignHorizontalBrackets();
+  }
+
+  // Evaluate the approach and departure together. Keep the nearest contact
+  // unless the other shoe needs the same space during a pass.
+  private spacePasses(): void {
+    // The rail keeps PIU shoes facing forward, so allow more toe clearance.
+    const depthScale = this.preview === 'piu' ? 0.85 : 1;
+    const moving = blankSample();
+    const support = blankSample();
+    for (const foot of ['L', 'R'] as const) {
+      const other = foot === 'L' ? 'R' : 'L';
+      const steps = this.steps[foot];
+      for (const [index, step] of steps.entries()) {
+        const panel = step.panel;
+        if (!panel) continue;
+        const prev = steps[index - 1];
+        const next = steps[index + 1];
+        const start = step.swingStart ?? departure(step, prev, step.point.distanceTo(prev?.rest.point ?? this.idle[foot]), false);
+        const end = Math.min(step.land + 0.32, next?.land ?? Infinity);
+        const leave = next ? next.swingStart ?? departure(next, step, next.point.distanceTo(step.point), false) : Infinity;
+        const samples = Math.max(1, Math.ceil((end - start) / 0.016));
+        const path: { x: number; z: number; weight: number }[] = [];
+        let risk = false;
+        for (let k = 0; k <= samples; k++) {
+          const t = MathUtils.lerp(start, end, k / samples);
+          this.sample(foot, t, 0, moving);
+          this.sample(other, t, 0, support);
+          const x = moving.point.x - support.point.x;
+          const z = (moving.point.z - support.point.z) * depthScale;
+          const weight = t < step.land ? MathUtils.smoothstep(t, start, step.land)
+            : next && t > leave ? 1 - MathUtils.smoothstep(t, leave, next.land) : 1;
+          if (weight > 0.15 && x * x + z * z < 0.22 ** 2) risk = true;
+          path.push({ x, z, weight });
+        }
+        if (!risk) continue;
+
+        // Approximate how a shift of this contact propagates along the eased swing.
+        const score = (point: Vector3) => {
+          const dx = point.x - step.point.x;
+          const dz = (point.z - step.point.z) * depthScale;
+          let worst = 0;
+          let total = 0;
+          for (const { x, z, weight } of path) {
+            const gap = Math.sqrt((x + dx * weight) ** 2 + (z + dz * weight) ** 2);
+            const loss = Math.max(0, 0.25 - gap);
+            worst = Math.max(worst, loss);
+            total += loss * loss;
+          }
+          return worst * worst + total / samples + (dx * dx + dz * dz) * 0.09;
+        };
+        let best = step.point;
+        let cost = score(best);
+        for (const radius of [0.05, 0.10, 0.15]) for (let k = 0; k < 12; k++) {
+          const angle = k * Math.PI / 6;
+          const aim = step.point.clone().add(new Vector3(radius * Math.cos(angle), 0, radius * Math.sin(angle)));
+          const candidate = nearestOnPanel(aim, panel, step.point.y);
+          const value = score(candidate);
+          if (value < cost) {
+            best = candidate;
+            cost = value;
+          }
+        }
+        shiftContact(step, best);
+      }
+    }
   }
 
   // Check both paths together after the initial independent arcs. Avoid winding the
@@ -301,7 +396,7 @@ export class FootMotionPlanner {
         const distance = Math.hypot(dx, dz);
         if (distance < 0.08) continue;
         const depart = departure(step, previous, distance, false);
-        const reversed = this.preview === 'piu' && this.planReversedExit(foot, from, step, depart, opposite);
+        const reversed = this.planReversedExit(foot, from, step, depart, opposite);
         if (reversed) {
           step.reversedExit = true;
           offsets.push([step, reversed]);
@@ -361,7 +456,8 @@ export class FootMotionPlanner {
     if ((step.point.x - opposite.point.x) * outside < -0.03) return;
     const endDepth = step.point.z - opposite.point.z;
 
-    if (Math.abs(endDepth) < 0.10) return;
+    // Without a rail, reserve the wide sweep for exits with a clear depth change.
+    if (Math.abs(endDepth) < (this.preview === 'e5' ? 0.18 : 0.10)) return;
     const moving = blankSample();
     for (let i = 0; i <= 8; i++) {
       const t = depart - i * 0.02;
@@ -373,7 +469,7 @@ export class FootMotionPlanner {
         return new Vector3(outside * 0.12, 0.04, Math.sign(endDepth) * 0.14);
       }
       if (depth < -0.12 && (moving.point.x - opposite.point.x) * outside < -0.18) {
-        return new Vector3(outside * 0.12, 0.04, -Math.sign(endDepth) * 0.32);
+        return new Vector3(outside * 0.12, 0.04, -Math.sign(endDepth) * 0.38);
       }
     }
   }
@@ -570,6 +666,13 @@ export class FootMotionPlanner {
     if (!pivot && next.detour) {
       const ease = verticalArc ** 2;
       out.point.addScaledVector(next.detour, ease);
+      // Gain depth first, then pass the supporting shin. Both offsets fade at contact.
+      if (next.reversedExit && Math.abs(next.detour.z) > 0.2) {
+        const skew = (phase - 0.5) * ease;
+        out.point.x += (foot === 'L' ? -1 : 1) * skew * 1.05;
+        out.point.z -= next.detour.z * skew * 0.8;
+      }
+
       out.stance.addScaledVector(next.detour, ease * 0.55);
     }
     if (this.preview === 'e5') {

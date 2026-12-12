@@ -86,7 +86,7 @@ const manualPads = Array<boolean>(10).fill(false);
 const active = manualPads.slice();
 const loads = { chart: 0, audio: 0, vrm: 0 };
 const highwaySettings: HighwaySettings = {
-  palette: 'keys', scrollRate: preferences.scrollRate, arcadeScrollRate: preferences.arcadeScrollRate, arcadeSide: preferences.arcadeSide,
+  palette: 'keys', scrollRate: preferences.scrollRate, arcadeScrollRate: preferences.arcadeScrollRate, arcadeLayouts: preferences.arcadeLayouts,
 };
 let appliedCenterScale = preferences.e5CenterScale;
 
@@ -155,9 +155,9 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     highwaySettings.arcadeScrollRate = speed;
     rememberPreferences({ arcadeScrollRate: speed });
   },
-  arcadeSide: side => {
-    highwaySettings.arcadeSide = side;
-    rememberPreferences({ arcadeSide: side });
+  arcadeLayouts: layouts => {
+    highwaySettings.arcadeLayouts = layouts;
+    rememberPreferences({ arcadeLayouts: layouts });
   },
   arcadeDistance: distance => {
     stage?.setDisplayDistance(distance);

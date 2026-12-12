@@ -1,3 +1,4 @@
+import type { ArcadeLayouts } from '../scene/arcadeLayout';
 import type { Preview } from '../scene/layout';
 import { drawPanelArrow, LANE_COLORS } from '../scene/PanelArrow';
 import { upperBound } from '../engine/chart';
@@ -6,13 +7,12 @@ import { footContacts } from '../engine/footContacts';
 
 export const FOOT_COLORS: Record<Foot, string> = { L: '#62e7d6', R: '#ff8ca9' };
 export type ArrowPalette = 'keys' | 'feet';
-export type ArcadeSide = 'left' | 'right';
 
 export interface HighwaySettings {
   palette: ArrowPalette;
   scrollRate: number;
   arcadeScrollRate: number;
-  arcadeSide: ArcadeSide;
+  arcadeLayouts: ArcadeLayouts;
 }
 
 interface HighwaySurface {

@@ -1,15 +1,15 @@
+import { defaultLaneWidth, screenArea } from './arcadeLayout';
+import type { LaneRect } from './arcadeLayout';
 import { BoxGeometry, CanvasTexture, Group, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
 import type { Chart } from '../engine/chart';
 import { NoteHighway } from '../ui/NoteHighway';
-import type { ArcadeSide, ArrowPalette, HighwaySettings } from '../ui/NoteHighway';
+import type { ArrowPalette, HighwaySettings } from '../ui/NoteHighway';
 import { arcadeDistanceRange } from './layout';
 import type { Preview } from './layout';
 
-const width = 640;
-const height = 496;
+const width = screenArea.width;
 const hudHeight = 32;
-const fieldWidths = { single: 212, double: width * 0.75 };
-const fieldInset = 28;
+const height = screenArea.height + 2 * hudHeight;
 const screenWidth = 1.42;
 const screenHeight = screenWidth * height / width;
 
@@ -17,7 +17,7 @@ export class ArcadeDisplay {
   readonly object = new Group();
   private readonly screen = document.createElement('canvas');
   private readonly playfield = document.createElement('canvas');
-  private readonly field = { width: fieldWidths.single, height: height - 2 * hudHeight, receptorY: 28, maxArrowRadius: 16, visibleSeconds: 4.8 };
+  private readonly field = { ...screenArea, receptorY: 28, maxArrowRadius: 16, visibleSeconds: 4.8 };
   private readonly context = this.screen.getContext('2d')!;
   private readonly texture = new CanvasTexture(this.screen);
   private highway?: NoteHighway;
@@ -27,7 +27,7 @@ export class ArcadeDisplay {
   private lastLights = -1;
   private lastPalette?: ArrowPalette;
   private lastScrollRate = NaN;
-  private lastSide?: ArcadeSide | 'center';
+  private lastLayout?: LaneRect;
 
   constructor(private readonly settings: HighwaySettings) {
     this.object.name = 'Arcade score display';
@@ -61,7 +61,6 @@ export class ArcadeDisplay {
   setChart(chart: Chart, preview: Preview): void {
     this.chart = chart;
     this.preview = preview;
-    this.field.width = fieldWidths[chart.mode];
     this.highway ??= new NoteHighway(this.playfield, chart, this.settings, this.field);
     this.highway.setChart(chart, preview);
     this.lastTime = NaN;
@@ -71,23 +70,29 @@ export class ArcadeDisplay {
     if (!this.highway || !this.chart) return;
     const flags = active.reduce((value, hit, index) => value | (Number(hit) << index), 0);
     const { palette, arcadeScrollRate } = this.settings;
-    const side = this.chart.mode === 'double' ? 'center' : this.settings.arcadeSide;
+    const layout = this.settings.arcadeLayouts[this.chart.mode];
     if (this.lastTime === time && this.lastLights === flags && this.lastPalette === palette
-      && this.lastScrollRate === arcadeScrollRate && this.lastSide === side) return;
+      && this.lastScrollRate === arcadeScrollRate && this.lastLayout === layout) return;
     this.lastTime = time;
     this.lastLights = flags;
     this.lastPalette = palette;
     this.lastScrollRate = arcadeScrollRate;
-    this.lastSide = side;
+    this.lastLayout = layout;
+    this.field.width = layout.width;
+    this.field.height = layout.height;
+    // Reflow the lanes instead of stretching the arrow sprites.
+    this.field.maxArrowRadius = Math.min(32, 16 * layout.width / defaultLaneWidth[this.chart.mode]);
+    this.field.receptorY = Math.max(28, Math.ceil(this.field.maxArrowRadius * 1.3));
     this.highway.render(time, active);
     const ctx = this.context;
     const { width: fieldWidth, height: fieldHeight } = this.field;
-    const fieldX = side === 'center' ? (width - fieldWidth) / 2 : side === 'left' ? fieldInset : width - fieldInset - fieldWidth;
+    const fieldX = layout.x;
+    const fieldY = hudHeight + layout.y;
     ctx.fillStyle = '#131622';
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = '#0b101c';
-    ctx.fillRect(fieldX, hudHeight, fieldWidth, fieldHeight);
-    ctx.drawImage(this.playfield, fieldX, hudHeight);
+    ctx.fillRect(fieldX, fieldY, fieldWidth, fieldHeight);
+    ctx.drawImage(this.playfield, fieldX, fieldY);
     ctx.fillStyle = '#222a4c';
     ctx.fillRect(0, 0, width, hudHeight);
     ctx.fillRect(0, height - hudHeight, width, hudHeight);

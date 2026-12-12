@@ -1,13 +1,22 @@
 const key = 'piu-viewer:language';
 function initialLanguage(): boolean {
   if (typeof location === 'undefined') return false;
+  try {
+    const saved = localStorage.getItem(key);
+    if (saved === 'en' || saved === 'zh') return saved === 'en';
+  } catch { /* Browser storage is optional. */ }
   const lang = new URLSearchParams(location.search).get('lang');
   if (lang === 'en' || lang === 'zh') return lang === 'en';
-  try { return localStorage.getItem(key) === 'en'; } catch { return false; }
+  const preferred = navigator.languages?.[0] || navigator.language || 'zh';
+  return !/^zh(?:-|$)/i.test(preferred);
 }
 export let english = initialLanguage();
 
 const labels: Record<string, string> = {
+  '布局': 'Layout', '街机谱道布局': 'Screen layout', '恢复默认': 'Reset', '自定义': 'Custom',
+  '拖动色块移动谱道，拖动右下角缩放。': 'Drag to move. Resize from the bottom right.',
+  '缩小宽度或高度后，可沿对应方向移动。': 'Reduce width or height to make room to move.',
+  '宽度': 'Width', '高度': 'Height', '水平位置': 'Horizontal position', '垂直位置': 'Vertical position',
   '导入与视图': 'Import and view', '导入谱面＋音频': 'Chart + audio', '最近导入': 'Recent',
   '可同时选择谱面和一份配套音频': 'Select charts and one matching audio file together',
   '导入音频': 'Import audio', '导入 VRM': 'Import VRM', '导入本地 VRM': 'Import a local VRM',

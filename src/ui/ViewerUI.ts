@@ -1,3 +1,4 @@
+import { ArcadeLayoutEditor, layoutPanel } from './ArcadeLayoutEditor';
 import { bindLanguage, english, feedback, t } from './i18n';
 import type { Chart } from '../engine/chart';
 import type { FootEdit } from '../engine/footworkEdits';
@@ -13,7 +14,7 @@ import { LoopControls } from './LoopControls';
 import { FootEditor } from './FootEditor';
 import { scrollRange } from '../storage/viewerStorage';
 import type { RecentImport } from '../storage/viewerStorage';
-import type { ArcadeSide, ArrowPalette, HighwaySettings } from './NoteHighway';
+import type { ArrowPalette, HighwaySettings } from './NoteHighway';
 
 type Files = (files: File[]) => void;
 type Callbacks = {
@@ -34,7 +35,7 @@ type Callbacks = {
   palette: (value: ArrowPalette) => void;
   scrollRate: (value: number) => void;
   arcadeScrollRate: (value: number) => void;
-  arcadeSide: (value: ArcadeSide) => void;
+  arcadeLayouts: (value: HighwaySettings['arcadeLayouts']) => void;
   arcadeDistance: (value: number) => void;
   armTuning: (key: keyof RelaxedArmTuning, value: number) => void;
   e5CenterScale: (value: number) => void;
@@ -71,8 +72,7 @@ export class ViewerUI {
   private readonly mode: HTMLSelectElement;
   private readonly preview: HTMLSelectElement;
   private readonly rig: HTMLSelectElement;
-  private readonly arcadeSide: HTMLSelectElement;
-  private singleArcadeSide: ArcadeSide;
+  private readonly layoutEditor: ArcadeLayoutEditor;
   private readonly clock: HTMLElement;
   private readonly combo: HTMLElement;
   private readonly duration: HTMLElement;
@@ -97,7 +97,7 @@ export class ViewerUI {
   private scrubbing = false;
 
   constructor(private readonly root: HTMLElement, tuning: Tuning, private readonly callbacks: Callbacks,
-    display: Pick<HighwaySettings, 'arcadeSide' | 'scrollRate' | 'arcadeScrollRate'> & { arcadeDistance: number; e5CenterScale: number }) {
+    display: Pick<HighwaySettings, 'arcadeLayouts' | 'scrollRate' | 'arcadeScrollRate'> & { arcadeDistance: number; e5CenterScale: number }) {
     root.innerHTML = `
       <div class="app-shell">
         <header class="topbar">
@@ -143,7 +143,8 @@ export class ViewerUI {
               <div class="stage-display-controls">
                 <select id="arrow-palette" aria-label="箭头配色"><option value="keys">键位色</option><option value="feet">左右脚色</option></select>
                 <button id="toggle-arcade" class="tool" type="button" aria-pressed="true">街机屏</button>
-                <select id="arcade-side" aria-label="街机谱道位置"><option value="left">谱道靠左</option><option value="right">谱道靠右</option><option value="center" hidden>谱道居中</option></select>
+                <select id="arcade-side" aria-label="街机谱道位置"><option value="left">谱道靠左</option><option value="right">谱道靠右</option><option value="center">谱道居中</option><option value="custom" hidden>自定义</option></select>
+                ${layoutPanel}
               </div>
               <button id="reset-camera" class="tool camera-button" type="button"><span aria-hidden="true">⟲</span> 重置镜头</button>
             </div>
@@ -252,9 +253,7 @@ export class ViewerUI {
     });
     byId(root, 'ssc-cancel').addEventListener('click', () => this.cancelSscChoice());
     if (window.matchMedia('(max-width: 760px)').matches) this.root.querySelector('details')!.open = false;
-    this.arcadeSide = byId(root, 'arcade-side');
-    this.singleArcadeSide = display.arcadeSide;
-    this.arcadeSide.value = this.singleArcadeSide;
+    this.layoutEditor = new ArcadeLayoutEditor(root, display.arcadeLayouts, callbacks.arcadeLayouts);
     this.bindControls(tuning);
     this.bindDrop();
     bindLanguage(root, () => {
@@ -286,12 +285,6 @@ export class ViewerUI {
     this.preview.addEventListener('change', () => this.callbacks.preview(this.preview.value as Preview));
     const palette = byId<HTMLSelectElement>(this.root, 'arrow-palette');
     palette.addEventListener('change', () => this.callbacks.palette(palette.value as ArrowPalette));
-    this.arcadeSide.addEventListener('change', () => {
-      const side = this.arcadeSide.value;
-      if (side !== 'left' && side !== 'right') return;
-      this.singleArcadeSide = side;
-      this.callbacks.arcadeSide(side);
-    });
     const arcade = byId<HTMLButtonElement>(this.root, 'toggle-arcade');
     arcade.addEventListener('click', () => {
       const enabled = arcade.getAttribute('aria-pressed') !== 'true';
@@ -521,8 +514,7 @@ export class ViewerUI {
 
   setMode(mode: Mode): void {
     this.mode.value = mode;
-    this.arcadeSide.disabled = mode === 'double';
-    this.arcadeSide.value = mode === 'double' ? 'center' : this.singleArcadeSide;
+    this.layoutEditor.setMode(mode);
   }
 
   setRate(rate: Speed): void {

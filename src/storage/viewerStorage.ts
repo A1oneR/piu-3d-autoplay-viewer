@@ -6,6 +6,7 @@ import { loopSelection } from '../engine/LoopRange';
 import type { PlaybackSnapshot } from '../engine/PlaybackEngine';
 import type { Mode, Preview } from '../scene/layout';
 import { arcadeDistanceRange, e5CenterRange } from '../scene/layout';
+import type { StageStyle } from '../scene/layout';
 import { laneRect } from '../scene/arcadeLayout';
 import type { ArcadeLayouts } from '../scene/arcadeLayout';
 
@@ -18,6 +19,8 @@ const footworkKeys = new WeakMap<Chart, string>();
 export const scrollRange = { min: 0.25, max: 8 };
 
 export interface ViewerPreferences {
+  stageStyle: StageStyle;
+  lightChart: boolean;
   avatar: AvatarSelection;
   preview?: Preview;
   manualPreview: boolean;
@@ -48,6 +51,8 @@ export function readPreferences(): ViewerPreferences {
     Math.round(clamp(value, scrollRange.min, scrollRange.max, fallback) * 20) / 20;
   return {
     avatar: avatar === 'vrm' || (typeof avatar === 'string' && hasBuiltinAvatar(avatar)) ? avatar : 'default',
+    stageStyle: stored?.stageStyle === 'bright' || stored?.stageStyle === 'arcade' ? stored.stageStyle : 'dark',
+    lightChart: stored?.lightChart === true,
     preview: preview === 'piu' || preview === 'e5' ? preview : undefined,
     manualPreview: manualPreview === true || (manualPreview === undefined && (preview === 'piu' || preview === 'e5')),
     arcadeLayouts: {

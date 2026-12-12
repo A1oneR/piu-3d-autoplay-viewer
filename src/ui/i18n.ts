@@ -25,6 +25,8 @@ const labels: Record<string, string> = {
   '难度': 'Difficulty', '角色': 'Avatar', '角色模型': 'Avatar model', '程序化人偶': 'Mannequin', '本地 VRM': 'Local VRM',
   '谱面': 'Chart', '编辑脚法': 'Footwork', '由下至上滚动的谱面': 'Upward scrolling chart',
   '快捷编辑': 'Quick edit', '左键 · 左脚': 'Left click · L', '右键 · 右脚': 'Right click · R',
+  '场景风格': 'Scene', '深色舞台': 'Dark stage', '明亮演播室': 'Bright studio', '街机厅': 'Arcade',
+  '场景与显示': 'Scene & display', '谱面明暗': 'Chart theme', '深色': 'Dark', '浅色': 'Light', '谱道位置': 'Lanes',
   '谱面流速模式': 'Scroll mode', '恒定流速': 'Constant speed', '跟随原谱 BPM': 'Follow chart BPM',
   '变速信息无效，已使用固定 BPM。': 'Invalid timing data. Using a fixed BPM.',
   '左侧谱面流速': 'Chart speed', '谱面流速': 'Chart scroll speed', '街机屏流速': 'Screen speed',

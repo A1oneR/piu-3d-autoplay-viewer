@@ -13,7 +13,8 @@ import {
   E5_DECK_CENTERS, E5_DECK_WIDTH, E5_PAD_TOP,
   E5_PADS, PAD_PITCH, PAD_POSITIONS, PAD_TOP, PIU_PANEL_WIDTH, arcadeDistanceRange, e5PanelOutline,
 } from './layout';
-import type { Mode, Preview } from './layout';
+import type { Mode, Preview, StageStyle } from './layout';
+import { Room } from './Room';
 import type { Chart } from '../engine/chart';
 import type { HighwaySettings } from '../ui/NoteHighway';
 import { ArcadeDisplay } from './ArcadeDisplay';
@@ -218,6 +219,12 @@ export class Stage {
   private measuredWidth = 0;
   private measuredHeight = 0;
   private readonly keyLight = new DirectionalLight(0xebdeff, 3.1);
+  private readonly edge = new PointLight(0x9566ff, 50, 11, 2);
+  private readonly fill = new PointLight(0x59cadf, 12, 9, 2);
+  private readonly sky = new HemisphereLight(0xbac2fb, 0x2b1938, 1.05);
+  private readonly darkStage = new Group();
+  private readonly rooms = new Map<StageStyle, Room>();
+  private room?: Room;
   private multiActive = false;
   private resolutionScale = 1;
   private sampleStart = 0;
@@ -253,7 +260,8 @@ export class Stage {
     platformOutline.position.y = -0.017;
     const grid = new GridHelper(22, 44, 0x433658, 0x302740);
     grid.position.y = -0.015;
-    this.scene.add(floor, platformOutline, grid, this.display.object);
+    this.darkStage.add(floor, platformOutline, grid);
+    this.scene.add(this.darkStage, this.display.object);
     for (const decks of Object.values(this.decks)) this.scene.add(decks.single.object, decks.double.object);
 
     const key = this.keyLight;
@@ -266,12 +274,34 @@ export class Stage {
     key.shadow.bias = -0.00025;
     key.shadow.normalBias = 0.018;
     key.shadow.radius = 3;
-    const edge = new PointLight(0x9566ff, 50, 11, 2);
-    edge.position.set(2.6, 2.4, 3.1);
-    const fill = new PointLight(0x59cadf, 12, 9, 2);
-    fill.position.set(-2.7, 1.0, -1.2);
-    this.scene.add(key, edge, fill, new HemisphereLight(0xbac2fb, 0x2b1938, 1.05), new AmbientLight(0x8b80b7, 0.28));
+    this.edge.position.set(2.6, 2.4, 3.1);
+    this.fill.position.set(-2.7, 1.0, -1.2);
+    this.scene.add(key, this.edge, this.fill, this.sky, new AmbientLight(0x8b80b7, 0.28));
     this.setMode('single');
+  }
+
+  setStyle(style: StageStyle): void {
+    if (this.room) this.scene.remove(this.room.group);
+    this.darkStage.visible = style === 'dark';
+    this.room = this.rooms.get(style);
+    if (style !== 'dark') {
+      if (!this.room) {
+        this.room = new Room(style === 'arcade');
+        this.rooms.set(style, this.room);
+      }
+      this.scene.add(this.room.group);
+    }
+    const bright = style === 'bright', arcade = style === 'arcade';
+    const background = bright ? 0xd9eeff : arcade ? 0x191433 : 0x161325;
+    this.scene.background = new Color(background);
+    this.scene.fog = new Fog(background, 6, bright ? 24 : 15);
+    this.keyLight.color.set(bright ? 0xfff3dc : 0xebdeff);
+    this.sky.color.set(bright ? 0xf1fbff : 0xbac2fb);
+    this.sky.groundColor.set(bright ? 0xcad6f4 : 0x2b1938);
+    this.sky.intensity = bright ? 1.65 : 1.05;
+    this.edge.color.set(bright ? 0xffebce : arcade ? 0xff459e : 0x9566ff);
+    this.edge.intensity = bright ? 18 : 50;
+    this.fill.color.set(bright ? 0xd5edff : 0x59cadf);
   }
 
   setMode(mode: Mode, preview: Preview = this.preview): void {
@@ -385,6 +415,7 @@ export class Stage {
     if (this.display.object.visible || multi) this.display.render(time, active, combo);
     if (multi) return this.renderAngles(width, height);
     this.controls.update();
+    this.room?.frame(this.camera.position);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -425,6 +456,7 @@ export class Stage {
           camera.zoom = Math.min(framing, camera.aspect / minAspect);
         }
         camera.updateProjectionMatrix();
+        this.room?.frame(camera.position);
         renderer.render(this.scene, camera);
         renderer.shadowMap.autoUpdate = false;
       }

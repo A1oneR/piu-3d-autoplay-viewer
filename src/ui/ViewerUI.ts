@@ -10,6 +10,7 @@ import type { Tuning } from '../character/MotionController';
 import { builtinAvatars, hasBuiltinAvatar, relaxedArmLimit } from '../character/avatars';
 import type { AvatarSelection, RelaxedArmTuning } from '../character/avatars';
 import { ARROWS, PAD_NAMES, arcadeDistanceRange, e5CenterRange } from '../scene/layout';
+import type { StageStyle } from '../scene/layout';
 import type { Mode, Preview } from '../scene/layout';
 import { LoopControls } from './LoopControls';
 import { FootEditor } from './FootEditor';
@@ -39,6 +40,8 @@ type Callbacks = {
   arcadeScrollRate: (value: number) => void;
   arcadeLayouts: (value: HighwaySettings['arcadeLayouts']) => void;
   arcadeDistance: (value: number) => void;
+  stageStyle: (value: StageStyle) => void;
+  lightChart: (value: boolean) => void;
   armTuning: (key: keyof RelaxedArmTuning, value: number) => void;
   e5CenterScale: (value: number) => void;
   showArcade: (value: boolean) => void;
@@ -101,7 +104,7 @@ export class ViewerUI {
   private scrubbing = false;
 
   constructor(private readonly root: HTMLElement, tuning: Tuning, private readonly callbacks: Callbacks,
-    display: Pick<HighwaySettings, 'arcadeLayouts' | 'scrollMode' | 'scrollRate' | 'arcadeScrollRate'> & { arcadeDistance: number; e5CenterScale: number }) {
+    display: Pick<HighwaySettings, 'arcadeLayouts' | 'scrollMode' | 'scrollRate' | 'arcadeScrollRate'> & { lightChart: boolean; stageStyle: StageStyle; arcadeDistance: number; e5CenterScale: number }) {
     root.innerHTML = `
       <div class="app-shell">
         <header class="topbar">
@@ -170,31 +173,43 @@ export class ViewerUI {
                 <canvas id="multi-feet" aria-label="脚法谱面"></canvas>
               </div>
             </div>
-            <div class="viewport-top">
-              <div class="stage-display-controls">
-                <select id="arrow-palette" aria-label="箭头配色"><option value="keys">键位色</option><option value="feet">左右脚色</option></select>
-                <button id="toggle-arcade" class="tool" type="button" aria-pressed="true">街机屏</button>
-                <select id="arcade-side" aria-label="街机谱道位置"><option value="left">谱道靠左</option><option value="right">谱道靠右</option><option value="center">谱道居中</option><option value="custom" hidden>自定义</option></select>
-                ${layoutPanel}
-              </div>
-              <div class="camera-actions">
-                <button id="reset-camera" class="tool camera-button" type="button"><span aria-hidden="true">⟲</span> 重置镜头</button>
-                <button id="expand-view" class="tool camera-button" type="button" aria-controls="multi-view" aria-expanded="false">
-                  <span class="enter-view">⛶ 多机位</span><span class="leave-view">退出多机位</span>
-                </button>
-              </div>
-            </div>
-            <div class="viewport-bottom"><span id="stage-mode"></span><span>拖动旋转 · 滚轮缩放</span></div>
             <div id="stage-error" class="stage-error" hidden></div>
           </section>
 
           <aside class="panel debug-panel">
+            <details open class="scene-settings">
+              <summary><h2>场景与显示</h2><span aria-hidden="true"></span></summary>
+              <div class="stage-display-controls">
+                <label for="stage-style">场景风格</label>
+                <select id="stage-style" aria-label="场景风格">
+                  <option value="dark">深色舞台</option><option value="bright">明亮演播室</option><option value="arcade">街机厅</option>
+                </select>
+                <label for="chart-theme">谱面明暗</label>
+                <select id="chart-theme"><option value="dark">深色</option><option value="light">浅色</option></select>
+                <label for="arrow-palette">箭头配色</label>
+                <select id="arrow-palette" aria-label="箭头配色"><option value="keys">键位色</option><option value="feet">左右脚色</option></select>
+                <div class="screen-actions">
+                  <button id="toggle-arcade" class="tool" type="button" aria-pressed="true">街机屏</button>
+                  ${layoutPanel}
+                </div>
+                <label for="arcade-side">谱道位置</label>
+                <select id="arcade-side" aria-label="街机谱道位置"><option value="left">谱道靠左</option><option value="right">谱道靠右</option><option value="center">谱道居中</option><option value="custom" hidden>自定义</option></select>
+                <div class="tuning">
+                  <label title="以踏板中心为基准"><span>街机屏距离<output></output></span><input type="range" id="arcade-distance" aria-label="街机屏距离" min="${arcadeDistanceRange.min}" max="${arcadeDistanceRange.max}" step="0.01" value="${display.arcadeDistance}"></label>
+                </div>
+                <div class="camera-actions">
+                  <button id="reset-camera" class="tool camera-button" type="button"><span aria-hidden="true">⟲</span> 重置镜头</button>
+                  <button id="expand-view" class="tool camera-button" type="button" aria-controls="multi-view" aria-expanded="false">
+                    <span class="enter-view">⛶ 多机位</span><span class="leave-view">退出多机位</span>
+                  </button>
+                </div>
+                <div class="stage-info"><span id="stage-mode"></span><span>拖动旋转 · 滚轮缩放</span></div>
+              </div>
+            </details>
             <details open>
               <summary><h2>动作调校</h2><span aria-hidden="true"></span></summary>
               <div class="debug-body">
-                <div class="tuning" id="tuning">
-                  <label title="以踏板中心为基准"><span>街机屏距离<output></output></span><input type="range" id="arcade-distance" aria-label="街机屏距离" min="${arcadeDistanceRange.min}" max="${arcadeDistanceRange.max}" step="0.01" value="${display.arcadeDistance}"></label>
-                </div>
+                <div class="tuning" id="tuning"></div>
                 <fieldset class="tuning e5-tuning" id="e5-tuning" disabled>
                   <legend>E舞</legend>
                   <label><span>手臂外展<output></output></span><input type="range" id="arm-abduction" min="0" max="${relaxedArmLimit.abduction}" step="0.5"></label>
@@ -260,6 +275,16 @@ export class ViewerUI {
     `;
     this.stage = byId(root, 'stage');
     this.highway = byId(root, 'highway');
+    const theme = byId<HTMLSelectElement>(root, 'chart-theme');
+    theme.value = display.lightChart ? 'light' : 'dark';
+    this.highway.dataset.theme = theme.value;
+    theme.addEventListener('change', () => {
+      this.highway.dataset.theme = theme.value;
+      callbacks.lightChart(theme.value === 'light');
+    });
+    const style = byId<HTMLSelectElement>(root, 'stage-style');
+    style.value = display.stageStyle;
+    style.addEventListener('change', () => callbacks.stageStyle(style.value as StageStyle));
     this.quickEdit = byId(root, 'quick-edit');
     this.slider = byId(root, 'seek');
     this.loopControls = new LoopControls(root, callbacks.setLoopPoint, callbacks.toggleLoop, stamp);
@@ -289,7 +314,7 @@ export class ViewerUI {
       this.cancelSscChoice();
     });
     byId(root, 'ssc-cancel').addEventListener('click', () => this.cancelSscChoice());
-    if (window.matchMedia('(max-width: 760px)').matches) this.root.querySelector('details')!.open = false;
+    if (window.matchMedia('(max-width: 760px)').matches) this.root.querySelector<HTMLDetailsElement>('.debug-panel > details:last-child')!.open = false;
     this.layoutEditor = new ArcadeLayoutEditor(root, display.arcadeLayouts, callbacks.arcadeLayouts);
     byId<HTMLSelectElement>(root, 'scroll-mode').value = display.scrollMode;
     this.bindControls(tuning);
@@ -359,10 +384,12 @@ export class ViewerUI {
     byId(this.root, 'reset-camera').addEventListener('click', this.callbacks.resetCamera);
     const expand = byId(this.root, 'expand-view');
     const views = byId(this.root, 'multi-view');
+    const cameraActions = expand.parentElement!;
     const toggleView = () => {
       const open = Boolean(views.hidden);
       views.hidden = !open;
       document.body.classList.toggle('multi-camera', open);
+      (open ? views.parentElement! : cameraActions).append(expand);
       expand.setAttribute('aria-expanded', String(open));
       expand.blur();
     };

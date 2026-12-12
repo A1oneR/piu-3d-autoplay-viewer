@@ -1,6 +1,7 @@
 import { Vector3 } from 'three';
 export { isE5Bracket } from '../engine/brackets';
 
+export type StageStyle = 'dark' | 'bright' | 'arcade';
 export type Mode = 'single' | 'double';
 export type Preview = 'piu' | 'e5';
 export const PAD_TOP = 0.16;

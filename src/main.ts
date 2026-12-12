@@ -159,6 +159,11 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     highwaySettings.arcadeLayouts = layouts;
     rememberPreferences({ arcadeLayouts: layouts });
   },
+  lightChart: lightChart => rememberPreferences({ lightChart }),
+  stageStyle: stageStyle => {
+    stage?.setStyle(stageStyle);
+    rememberPreferences({ stageStyle });
+  },
   arcadeDistance: distance => {
     stage?.setDisplayDistance(distance);
     rememberPreferences({ arcadeDistance: distance });
@@ -191,7 +196,7 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     manualPads[index] = !manualPads[index];
     ui.setPad(index, manualPads[index]);
   },
-}, { ...highwaySettings, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
+}, { ...highwaySettings, lightChart: preferences.lightChart, stageStyle: preferences.stageStyle, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
 ui.setArmTuning(arms.default);
 const highway = new NoteHighway(ui.highway, charts.single, highwaySettings);
 highway.bindWheel();
@@ -202,6 +207,7 @@ const footHighway = new NoteHighway(multiView.querySelector<HTMLCanvasElement>('
 
 try {
   stage = new Stage(ui.stage, highwaySettings);
+  stage.setStyle(preferences.stageStyle);
   stage.setDisplayDistance(preferences.arcadeDistance);
   stage.setE5CenterScale(appliedCenterScale);
   stage.scene.add(character.object);

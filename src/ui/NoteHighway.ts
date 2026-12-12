@@ -162,6 +162,8 @@ export class NoteHighway {
     const lane = (width - 16) / lanes;
     const size = Math.min(this.surface?.maxArrowRadius ?? 16, lane * 0.34);
     const keyColors = !this.multiview && this.settings.palette === 'keys';
+    const light = this.canvas.dataset.theme === 'light';
+    const accents = light ? { L: '#007c70', R: '#ba245a' } : FOOT_COLORS;
     const receptor = this.surface?.receptorY ?? (this.multiview ? size + 14 : 44);
     const center = (pad: number) => 8 + (pad + 0.5) * lane;
     const scrollDistance = height - receptor;
@@ -179,14 +181,14 @@ export class NoteHighway {
     const y = (t: number) => receptor + (positionAt(t) - origin) * pixels;
 
     for (let i = 0; i < lanes; i++) {
-      ctx.fillStyle = active[i] ? (keyColors ? LANE_COLORS[i % 5] : '#c1b4ff') + '1c'
-        : i % 2 === 0 ? '#c1b4ff0a' : '#c1b4ff04';
+      ctx.fillStyle = active[i] ? (keyColors ? LANE_COLORS[i % 5] : '#9973ee') + (light ? '44' : '1c')
+        : light ? (i % 2 === 0 ? '#4756950f' : '#47569503') : (i % 2 === 0 ? '#c1b4ff0a' : '#c1b4ff04');
       ctx.fillRect(center(i) - lane / 2, 0, lane, height);
-      ctx.fillStyle = '#b5a6ed17';
+      ctx.fillStyle = light ? '#46539029' : '#b5a6ed17';
       ctx.fillRect(center(i) - lane / 2, 0, 1, height);
     }
     if (lanes === 10 && !this.surface) {
-      ctx.fillStyle = '#b19ae16b';
+      ctx.fillStyle = light ? '#50408377' : '#b19ae16b';
       ctx.fillRect(center(5) - lane / 2, 0, 1, height);
     }
 
@@ -196,7 +198,7 @@ export class NoteHighway {
     // The small offset also keeps the loop finite for extremely large timestamps.
     for (let i = 0; i < 48 && i * grid <= visible; i++) {
       const at = receptor + (first + i * grid - origin) * pixels;
-      ctx.fillStyle = '#d2c0ff15';
+      ctx.fillStyle = light ? '#4653902e' : '#d2c0ff15';
       ctx.fillRect(8, at, width - 16, 1);
     }
 
@@ -217,13 +219,13 @@ export class NoteHighway {
         this.hits?.push({ note, x, top, bottom, radius: size * 0.55, body: true });
         ctx.fillStyle = (keyColors ? LANE_COLORS[note.pad % 5] : FOOT_COLORS[note.foot]) + '63';
         ctx.fillRect(x - size * 0.38, top, size * 0.76, bottom - top);
-        ctx.fillStyle = FOOT_COLORS[note.foot] + 'be';
+        ctx.fillStyle = accents[note.foot] + 'be';
         ctx.fillRect(x - size * 0.38, top, size * 0.11, bottom - top);
         ctx.fillRect(x - size * 0.48, bottom - 2, size * 0.96, 3);
       }
     }
 
-    ctx.fillStyle = '#b196ff79';
+    ctx.fillStyle = light ? '#6343ac99' : '#b196ff79';
     ctx.fillRect(8, receptor, width - 16, 1);
     for (let pad = 0; pad < lanes; pad++) {
       const color = keyColors ? LANE_COLORS[pad % 5] : '#baacd4';
@@ -241,7 +243,7 @@ export class NoteHighway {
       const drop = size * 1.15 + 2;
       const a = center(bracket.a);
       const b = center(bracket.b);
-      ctx.strokeStyle = FOOT_COLORS[bracket.foot] + '8c';
+      ctx.strokeStyle = accents[bracket.foot] + (light ? 'd9' : '8c');
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(a, aY);
@@ -257,16 +259,21 @@ export class NoteHighway {
       const radius = Math.min(lane / 2, size + 4);
       this.hits?.push({ note, x, top: position - radius, bottom: position + radius, radius });
       drawPanelArrow(ctx, note.pad, x, position, size, keyColors ? LANE_COLORS[note.pad % 5] : FOOT_COLORS[note.foot], 'note');
-      if (keyColors) this.footMark(note.foot, x, position + size * 0.91, size);
+      if (keyColors) this.footMark(note.foot, x, position + size * 0.91, size, light);
     }
   }
 
-  private footMark(foot: Foot, x: number, y: number, size: number): void {
+  private footMark(foot: Foot, x: number, y: number, size: number, light: boolean): void {
     const ctx = this.context;
     ctx.fillStyle = FOOT_COLORS[foot];
     if (size < 9) {
       ctx.beginPath();
       ctx.arc(x, y + 1, Math.max(1.2, size * 0.19), 0, Math.PI * 2);
+      if (light) {
+        ctx.strokeStyle = '#162130';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
       ctx.fill();
       return;
     }

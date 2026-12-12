@@ -66,6 +66,7 @@ function stamp(seconds: number): string {
 export class ViewerUI {
   readonly stage: HTMLElement;
   readonly highway: HTMLCanvasElement;
+  readonly quickEdit: HTMLButtonElement;
   private readonly slider: HTMLInputElement;
   private readonly loopControls: LoopControls;
   private readonly footEditor: FootEditor;
@@ -130,9 +131,18 @@ export class ViewerUI {
 
         <main class="workspace">
           <section class="panel chart-panel" aria-labelledby="chart-heading">
-            <div class="panel-heading"><h2 id="chart-heading">谱面</h2><button id="foot-open" class="tool" type="button">编辑脚法</button></div>
+            <div class="panel-heading">
+              <h2 id="chart-heading">谱面</h2>
+              <div class="foot-actions">
+                <button id="quick-edit" class="tool" type="button" aria-pressed="false" aria-controls="highway" aria-describedby="quick-hint">快捷编辑</button>
+                <button id="foot-open" class="tool" type="button">编辑脚法</button>
+              </div>
+            </div>
             <div class="chart-summary"><strong id="chart-title"></strong><span id="chart-meta"></span></div>
-            <div class="highway-frame"><canvas id="highway" aria-label="由下至上滚动的谱面"></canvas></div>
+            <div class="highway-frame">
+              <canvas id="highway" aria-label="由下至上滚动的谱面"></canvas>
+              <div id="quick-hint"><span>左键 · 左脚</span><span>右键 · 右脚</span></div>
+            </div>
             <div class="scroll-controls">
               <div class="scroll-control"><label for="scroll-rate">左侧谱面流速<output id="scroll-rate-value" for="scroll-rate"></output></label><input id="scroll-rate" aria-label="谱面流速" type="range" min="${scrollRange.min}" max="${scrollRange.max}" step="0.05" value="${display.scrollRate}"></div>
               <div class="scroll-control"><label for="arcade-scroll-rate">街机屏流速<output id="arcade-scroll-rate-value" for="arcade-scroll-rate"></output></label><input id="arcade-scroll-rate" aria-label="街机屏流速" type="range" min="${scrollRange.min}" max="${scrollRange.max}" step="0.05" value="${display.arcadeScrollRate}"></div>
@@ -250,6 +260,7 @@ export class ViewerUI {
     `;
     this.stage = byId(root, 'stage');
     this.highway = byId(root, 'highway');
+    this.quickEdit = byId(root, 'quick-edit');
     this.slider = byId(root, 'seek');
     this.loopControls = new LoopControls(root, callbacks.setLoopPoint, callbacks.toggleLoop, stamp);
     this.footEditor = new FootEditor(root, stamp, callbacks.time, callbacks.seek, callbacks.editFootwork, callbacks.exportFootwork);

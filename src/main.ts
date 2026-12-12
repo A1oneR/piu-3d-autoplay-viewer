@@ -110,11 +110,7 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     }
     else void play();
   },
-  seek: time => {
-    player.seek(time);
-    motion.reset();
-    checkpointPlayback();
-  },
+  seek,
   scrub: active => {
     if (active) {
       resumeAfterScrub = player.playing;
@@ -198,6 +194,8 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
 }, { ...highwaySettings, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
 ui.setArmTuning(arms.default);
 const highway = new NoteHighway(ui.highway, charts.single, highwaySettings);
+highway.bindWheel();
+highway.bindQuickEdit(ui.quickEdit, (index, foot) => editFootwork([{ index, foot }]));
 const multiView = document.getElementById('multi-view')!;
 const footHighway = new NoteHighway(multiView.querySelector<HTMLCanvasElement>('#multi-feet')!,
   charts.single, highwaySettings, undefined, 'feet');
@@ -226,6 +224,12 @@ void savedLocalAvatar.then(saved => {
 if (preferences.avatar !== 'default') void changeAvatar(preferences.avatar);
 let lastFrame = performance.now();
 
+function seek(time: number): void {
+  player.seek(time);
+  motion.reset();
+  checkpointPlayback();
+}
+
 function frame(now: number): void {
   const delta = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
@@ -234,6 +238,8 @@ function frame(now: number): void {
     motion.setE5CenterScale(appliedCenterScale);
     stage?.setE5CenterScale(appliedCenterScale);
   }
+  const wheelTime = highway.consumeWheel(player);
+  if (wheelTime !== undefined) seek(wheelTime);
   const wasPlaying = player.playing;
   const { time, looped } = player.tick();
   if (wasPlaying && (!player.playing || now - checkpointTime >= 750)) checkpointPlayback();

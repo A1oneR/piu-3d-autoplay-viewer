@@ -27,10 +27,14 @@ interface HighwaySurface {
 }
 
 type Hold = Extract<Note, { type: 'hold' }>;
+type Hit = { note: Note; x: number; top: number; bottom: number; radius: number; body?: boolean };
 type Lane = { holds: Hold[]; latestEnd: number[] };
 type BracketCue = { time: number; end: number; a: number; b: number; aTime: number; bTime: number; foot: Foot; sustained: boolean };
 
 export class NoteHighway {
+  private wheelPixels = 0;
+  private pixelsPerUnit = 0;
+  private hits?: Hit[];
   private readonly context: CanvasRenderingContext2D;
   private lanes: Lane[] = [];
   private brackets: BracketCue[] = [];
@@ -42,7 +46,67 @@ export class NoteHighway {
     this.setChart(chart);
   }
 
+  bindWheel(): void {
+    this.canvas.addEventListener('wheel', event => {
+      if (event.ctrlKey || event.metaKey || !event.deltaY) return;
+      event.preventDefault();
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? this.canvas.clientHeight
+        : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 12 : 0.4;
+      this.wheelPixels += event.deltaY * unit;
+    }, { passive: false });
+  }
+
+  // Merge trackpad events so seeking restarts audio at most once per frame.
+  consumeWheel(clock: { time: number; startTime: number; duration: number }): number | undefined {
+    const delta = this.wheelPixels;
+    this.wheelPixels = 0;
+    if (!delta || !this.pixelsPerUnit) return;
+    const { time, startTime, duration } = clock;
+    const units = delta / this.pixelsPerUnit;
+    if (this.settings.scrollMode !== 'bpm') return time + units;
+    // Invert the same beat projection used for drawing, including tempo changes and stops.
+    const target = beatAt(this.chart, time) + units;
+    if (target <= beatAt(this.chart, startTime)) return startTime;
+    if (target >= beatAt(this.chart, duration)) return duration;
+    let low = startTime, high = duration;
+    for (let i = 0; i < 32; i++) {
+      const mid = (low + high) / 2;
+      if (beatAt(this.chart, mid) < target) low = mid;
+      else high = mid;
+    }
+    return (low + high) / 2;
+  }
+
+  bindQuickEdit(button: HTMLButtonElement, edit: (index: number, foot: Foot) => void): void {
+    button.addEventListener('click', () => {
+      this.hits = this.hits ? undefined : [];
+      button.setAttribute('aria-pressed', String(!!this.hits));
+      button.blur();
+    });
+    this.canvas.addEventListener('contextmenu', event => {
+      if (this.hits) event.preventDefault();
+    });
+    // Pick from the last painted frame before the chart can scroll under the pointer.
+    this.canvas.addEventListener('pointerdown', event => {
+      if (!this.hits || (event.button !== 0 && event.button !== 2)) return;
+      event.preventDefault();
+      let selected: Note | undefined;
+      let distance = Infinity;
+      for (const { note, x, top, bottom, radius, body } of this.hits) {
+        if (Math.abs(event.offsetX - x) > radius || event.offsetY < top || event.offsetY > bottom) continue;
+        // Prefer arrow heads over hold bodies, then the closest row in dense runs.
+        const d = body ? Infinity : Math.abs(event.offsetY - (top + bottom) / 2);
+        if (d <= distance) {
+          selected = note;
+          distance = d;
+        }
+      }
+      if (selected) edit(this.chart.notes.indexOf(selected), event.button === 0 ? 'L' : 'R');
+    });
+  }
+
   setChart(chart: Chart, preview: Preview = 'piu'): void {
+    if (this.hits) this.hits.length = 0;
     this.chart = chart;
     this.lanes = Array.from({ length: chart.mode === 'single' ? 5 : 10 }, () => ({ holds: [], latestEnd: [] }));
     for (const note of chart.notes) {
@@ -80,6 +144,7 @@ export class NoteHighway {
   }
 
   render(time: number, active: readonly boolean[]): void {
+    if (this.hits) this.hits.length = 0;
     const width = this.surface?.width ?? this.canvas.clientWidth;
     const height = this.surface?.height ?? this.canvas.clientHeight;
     if (!width || !height) return;
@@ -108,6 +173,7 @@ export class NoteHighway {
     const follow = this.settings.scrollMode === 'bpm';
     const positionAt = follow ? (t: number) => beatAt(this.chart, t) : (t: number) => t;
     const pixels = follow ? scale * 60 / 140 : scale;
+    this.pixelsPerUnit = pixels;
     const origin = positionAt(time);
     const visible = scrollDistance / pixels;
     const y = (t: number) => receptor + (positionAt(t) - origin) * pixels;
@@ -148,6 +214,7 @@ export class NoteHighway {
         const bottom = Math.min(height + size, y(note.endTime));
         if (bottom < top) continue;
         const x = center(pad);
+        this.hits?.push({ note, x, top, bottom, radius: size * 0.55, body: true });
         ctx.fillStyle = (keyColors ? LANE_COLORS[note.pad % 5] : FOOT_COLORS[note.foot]) + '63';
         ctx.fillRect(x - size * 0.38, top, size * 0.76, bottom - top);
         ctx.fillStyle = FOOT_COLORS[note.foot] + 'be';
@@ -187,6 +254,8 @@ export class NoteHighway {
       const note = notes[i];
       const position = Math.max(receptor, y(note.time));
       const x = center(note.pad);
+      const radius = Math.min(lane / 2, size + 4);
+      this.hits?.push({ note, x, top: position - radius, bottom: position + radius, radius });
       drawPanelArrow(ctx, note.pad, x, position, size, keyColors ? LANE_COLORS[note.pad % 5] : FOOT_COLORS[note.foot], 'note');
       if (keyColors) this.footMark(note.foot, x, position + size * 0.91, size);
     }

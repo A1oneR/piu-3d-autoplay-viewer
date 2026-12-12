@@ -1,6 +1,7 @@
 import { defaultLaneWidth, screenArea } from './arcadeLayout';
 import type { LaneRect } from './arcadeLayout';
 import { BoxGeometry, CanvasTexture, Group, LinearFilter, Mesh, MeshBasicMaterial, MeshStandardMaterial, PlaneGeometry, SRGBColorSpace } from 'three';
+import { bpmLabel } from '../engine/timing';
 import type { Chart } from '../engine/chart';
 import { NoteHighway } from '../ui/NoteHighway';
 import type { ArrowPalette, HighwaySettings } from '../ui/NoteHighway';
@@ -26,6 +27,7 @@ export class ArcadeDisplay {
   private lastTime = NaN;
   private lastLights = -1;
   private lastPalette?: ArrowPalette;
+  private lastScrollMode?: HighwaySettings['scrollMode'];
   private lastScrollRate = NaN;
   private lastLayout?: LaneRect;
 
@@ -69,13 +71,14 @@ export class ArcadeDisplay {
   render(time: number, active: readonly boolean[], combo: number): void {
     if (!this.highway || !this.chart) return;
     const flags = active.reduce((value, hit, index) => value | (Number(hit) << index), 0);
-    const { palette, arcadeScrollRate } = this.settings;
+    const { palette, arcadeScrollRate, scrollMode } = this.settings;
     const layout = this.settings.arcadeLayouts[this.chart.mode];
     if (this.lastTime === time && this.lastLights === flags && this.lastPalette === palette
-      && this.lastScrollRate === arcadeScrollRate && this.lastLayout === layout) return;
+      && this.lastScrollMode === scrollMode && this.lastScrollRate === arcadeScrollRate && this.lastLayout === layout) return;
     this.lastTime = time;
     this.lastLights = flags;
     this.lastPalette = palette;
+    this.lastScrollMode = scrollMode;
     this.lastScrollRate = arcadeScrollRate;
     this.lastLayout = layout;
     this.field.width = layout.width;
@@ -107,7 +110,7 @@ export class ArcadeDisplay {
     ctx.fillText(`${this.chart.mode === 'double' ? 'DOUBLE' : 'SINGLE'}  ·  AUTO`, 620, hudHeight / 2);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#b0bfeb';
-    ctx.fillText(`${this.chart.bpm} BPM  ·  ${this.preview === 'e5' ? 'E5' : 'PIU'}`, 20, height - hudHeight / 2);
+    ctx.fillText(`${bpmLabel(this.chart, time)}  ·  ${this.preview === 'e5' ? 'E5' : 'PIU'}`, 20, height - hudHeight / 2);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#80f1da';
     ctx.font = 'bold 20px Consolas, monospace';

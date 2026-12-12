@@ -114,11 +114,15 @@ export class MotionController {
     const stride = MathUtils.smoothstep(span, 0.24, 0.65);
     // A normal PIU stance can span 68 cm. Keep the knees loaded for
     // crossovers and wider reaches, even if the next beat is far away.
-    const balance = (1 - MathUtils.smoothstep(span, 0.50, 0.95)) * MathUtils.smoothstep(r.x - l.x, -0.15, 0.10);
-    const relaxed = this.planner.sparseRelaxation(time) * balance * (1 - 0.45 * impact);
-    const resting = this.pose.resting = Math.max(idle, relaxed);
+    const sparse = this.planner.sparseRelaxation(time) * MathUtils.smoothstep(r.x - l.x, -0.15, 0.10);
+    // Let the legs extend between steps without fading out the torso's weight shifts.
+    const torsoRelaxation = 0.42 * sparse * (1 - MathUtils.smoothstep(span, 0.50, 0.95)) * (1 - 0.45 * impact);
+    const resting = Math.max(idle, torsoRelaxation);
+    const extension = 0.94 * sparse * (1 - MathUtils.smoothstep(span, 0.68, 0.95)) * (1 - 0.16 * impact);
+    const legRest = Math.max(idle, extension);
+    this.pose.resting = MathUtils.lerp(this.pose.resting, legRest, follow);
     const playingHeight = 0.89 - MathUtils.clamp((span - 0.34) * 0.19, 0, 0.31) - impact * 0.025;
-    const y = (hasRail ? PAD_TOP : E5_PAD_TOP) + MathUtils.lerp(playingHeight, 0.99, resting);
+    const y = (hasRail ? PAD_TOP : E5_PAD_TOP) + MathUtils.lerp(playingHeight, 0.99, legRest);
     hip.set(MathUtils.lerp(hip.x, x, follow), MathUtils.lerp(hip.y, y, follow), MathUtils.lerp(hip.z, z, follow));
 
     this.updateHeading(time, dt);
@@ -144,7 +148,7 @@ export class MotionController {
       : MathUtils.lerp(-0.145 - stride * 0.065 - impact * 0.08, -0.045, resting);
     this.pose.lean = MathUtils.lerp(this.pose.lean, lean, hasRail || this.snap ? follow : 1 - Math.exp(-10 * dt));
     if (!hasRail) {
-      this.updateFreeArms(dz, previousChestYaw, dt);
+      this.updateFreeArms(dz, previousChestYaw, dt, resting);
     } else if (doubleRail) {
       const [leftRail, rightRail] = BAR_GRIPS.double;
       doubleGrip(leftGrip, hip.x - 0.23, leftRail);
@@ -238,7 +242,7 @@ export class MotionController {
     return previous + MathUtils.clamp(angleDelta(previous, target), -limit, limit);
   }
 
-  private updateFreeArms(footDepth: number, previousChestYaw: number, dt: number): void {
+  private updateFreeArms(footDepth: number, previousChestYaw: number, dt: number, resting: number): void {
     const { hip, chestYaw, armDrift } = this.pose;
     const frequency = this.snap || dt <= 0 ? 0 : 1 / dt;
     const lag = this.armLag.sub(hip).multiplyScalar(frequency).applyAxisAngle(vertical, -chestYaw);
@@ -253,7 +257,7 @@ export class MotionController {
     const turnRate = angleDelta(previousChestYaw, chestYaw) * frequency;
     const sway = MathUtils.clamp(lag.x * 0.075 + turnRate * 0.012, -0.10, 0.10);
     this.pose.armSway = MathUtils.lerp(this.pose.armSway, sway, this.snap ? 1 : 1 - Math.exp(-7 * dt));
-    const swing = -footDepth * 0.12 * (1 - this.pose.resting) + (this.left.support - this.right.support) * 0.21
+    const swing = -footDepth * 0.12 * (1 - resting) + (this.left.support - this.right.support) * 0.21
       + (this.right.impact - this.left.impact) * 0.07 + turnRate * 0.012;
     this.pose.armSwing = MathUtils.lerp(this.pose.armSwing, MathUtils.clamp(swing, -0.17, 0.17), follow);
   }

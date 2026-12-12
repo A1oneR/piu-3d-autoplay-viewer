@@ -1,3 +1,5 @@
+import { readTiming } from './timing';
+import { chartTiming } from './parseSsc';
 import { assignFeet } from './chart';
 import type { Chart, Foot, UnassignedNote } from './chart';
 import type { Mode } from '../scene/layout';
@@ -44,7 +46,18 @@ export function parseChart(input: unknown, filename: string): { chart: Chart; wa
     ?? (/\bD\d+\b/i.test(text(meta['Shortname'])) ? 'double' : inferred);
   const sourceTitle = text(meta.title ?? meta.TITLE ?? meta['Song title'] ?? meta['Shortname']);
   const title = sourceTitle || filename.replace(/\.json$/i, '');
-  const bpm = parseBpm(meta.bpm ?? meta.BPM ?? meta.BPMS ?? meta.DISPLAYBPM);
+  let bpm = parseBpm(meta.bpm ?? meta.BPM ?? meta.BPMS ?? meta.DISPLAYBPM);
+  let timing = readTiming(meta.timing);
+  if (!timing && typeof meta.BPMS === 'string' && meta.BPMS.includes('=')) {
+    try {
+      const tags = Object.fromEntries(['BPMS', 'OFFSET', 'STOPS', 'DELAYS', 'WARPS']
+        .map(key => [key, String(meta[key] ?? '')]));
+      const parsed = chartTiming(tags, 'JSON');
+      timing = parsed.timing;
+      bpm = parsed.initialBpm;
+    } catch { /* Keep playable note times even with malformed metadata. */ }
+  }
+  if (!timing && (meta.timing != null || text(meta.BPMS).includes('='))) warnings.push('变速信息无效，已使用固定 BPM。');
   if (!Number.isFinite(bpm)) warnings.push('缺少有效 BPM，界面以 140 BPM 标示，音符秒数保持原值。');
 
   const valid: UnassignedNote[] = [];
@@ -83,7 +96,7 @@ export function parseChart(input: unknown, filename: string): { chart: Chart; wa
     chart: {
       title, sourceTitle, difficulty: text(meta.difficulty) || undefined,
       preview: meta.preview === 'e5' || meta.preview === 'piu' ? meta.preview : undefined,
-      bpm: Number.isFinite(bpm) ? bpm : 140, mode, notes: assignFeet(valid, mode),
+      timing, bpm: Number.isFinite(bpm) ? bpm : 140, mode, notes: assignFeet(valid, mode),
     },
     warnings,
   };

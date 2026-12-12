@@ -1,3 +1,4 @@
+import type { TimingPoint } from './timing';
 import { assignFeet } from './chart';
 import type { Chart, UnassignedNote } from './chart';
 import type { Mode } from '../scene/layout';
@@ -132,7 +133,14 @@ function finiteNumber(value: string): number {
 // Use a common precision for beat boundaries such as a warp ending on a note row.
 const beatKey = (beat: number): number => Number(beat.toFixed(9));
 
-function timingValues(tags: Tags, key: string, format: string): Map<number, number> {
+// ArrowVortex and StepMania may round timing positions to three decimals.
+// A fraction of a row at very low BPM adds up over repeated speed changes.
+function timingBeat(beat: number): number {
+  const row = Math.round(beat * 48) / 48;
+  return Math.abs(beat - row) <= 0.00051 ? row : beat;
+}
+
+function timingValues(tags: Tags, key: string, format: string, restoreRows: boolean): Map<number, number> {
   const values = new Map<number, number>();
   for (const row of (tags[key] ?? '').split(',')) {
     if (!row.trim()) continue;
@@ -143,7 +151,8 @@ function timingValues(tags: Tags, key: string, format: string): Map<number, numb
     if (parts.length !== 2 || !Number.isFinite(beat) || !Number.isFinite(value)) {
       throw new Error(`${format} 的 #${key} 项无效：${row.trim()}`);
     }
-    values.set(beatKey(beat), value);
+    const position = restoreRows && ['BPMS', 'STOPS', 'DELAYS'].includes(key) ? timingBeat(beat) : beat;
+    values.set(beatKey(position), value);
   }
   return values;
 }
@@ -186,10 +195,12 @@ function readRows(data: string, lanes: number, native = false): { rows: Map<numb
   return { rows, ignored };
 }
 
-export function convertSsc(file: SscFile, difficulty: SscDifficulty): { chart: Chart; warnings: string[] } {
-  const tags = { ...(difficulty.songTags ?? file.tags), ...difficulty.tags };
-  const format = difficulty.e5 ? 'E舞原谱' : file.format === 'SSC' ? 'SSC' : 'SM';
-  const values = (key: string) => timingValues(tags, key, format);
+// Compute note timestamps and scroll timing in the same pass, including
+// difficulty-specific offsets and BPM changes inside skipped beat ranges.
+export function chartTiming(tags: Tags, format: string, rows = new Map<number, string>(),
+  visit?: (row: string, time: number, playable: boolean) => void, restoreRows = true) {
+  const timing: TimingPoint[] = [];
+  const values = (key: string) => timingValues(tags, key, format, restoreRows);
   const bpms = values('BPMS');
   if (!bpms.size && tags.BPM) bpms.set(0, finiteNumber(tags.BPM));
   const orderedBpms = [...bpms].sort(([a], [b]) => a - b);
@@ -204,12 +215,7 @@ export function convertSsc(file: SscFile, difficulty: SscDifficulty): { chart: C
   }
   const warps = mergeRanges(values('WARPS'));
   const fakes = mergeRanges(values('FAKES'));
-  const { rows, ignored } = readRows(difficulty.tags.NOTES ?? '', difficulty.mode === 'single' ? 5 : 10, difficulty.e5);
   const events = new Set([0, ...rows.keys(), ...bpms.keys(), ...stops.keys(), ...delays.keys(), ...warps.flat()]);
-  const holds = new Map<number, number | null>();
-  const notes: UnassignedNote[] = [];
-  const warnings: string[] = [];
-  let orphanTails = 0;
   let seconds = -finiteNumber(tags.OFFSET || '0');
   if (!Number.isFinite(seconds)) throw new Error(`${format} 的 #OFFSET 无效。`);
 
@@ -219,17 +225,45 @@ export function convertSsc(file: SscFile, difficulty: SscDifficulty): { chart: C
   let warp = 0;
   let fake = 0;
   for (const beat of [...events].filter(value => value >= 0).sort((a, b) => a - b)) {
-    if (!warped) seconds += (beat - previous) * 60 / bpm;
-    previous = beat;
+    // Map keys are rounded for equality, but integrate using exact row fractions.
+    const rowBeat = Math.round(beat * 48) / 48;
+    const position = restoreRows && beatKey(rowBeat) === beat ? rowBeat : beat;
+    if (!warped) seconds += (position - previous) * 60 / bpm;
+    previous = position;
     bpm = bpms.get(beat) ?? bpm;
     while (warp < warps.length && warps[warp][1] <= beat) warp++;
     while (fake < fakes.length && fakes[fake][1] <= beat) fake++;
+    const wasWarped = warped;
     warped = warp < warps.length && warps[warp][0] <= beat;
     const playable = !warped && (fake >= fakes.length || fakes[fake][0] > beat);
-    if (!warped) seconds += delays.get(beat) ?? 0;
+    const delay = delays.get(beat) ?? 0;
+    const stop = stops.get(beat) ?? 0;
+    const paused = delay + stop > 0;
+    if (!warped && (beat === 0 || wasWarped || bpms.has(beat) || paused)) {
+      timing.push({ time: Number(seconds.toFixed(6)), beat: position, bpm: paused ? 0 : bpm });
+    }
+    if (!warped) seconds += delay;
     if (!Number.isFinite(seconds)) throw new Error(`${format} 计算出的音符时间超出范围。`);
     const time = Number(seconds.toFixed(6));
-    const row = rows.get(beat) ?? '';
+    const row = rows.get(beat);
+    if (row) visit?.(row, time, playable);
+    if (!warped && paused) {
+      seconds += stop;
+      timing.push({ time: Number(seconds.toFixed(6)), beat: position, bpm });
+    }
+  }
+  return { initialBpm, timing };
+}
+
+export function convertSsc(file: SscFile, difficulty: SscDifficulty, restoreRows = true): { chart: Chart; warnings: string[] } {
+  const tags = { ...(difficulty.songTags ?? file.tags), ...difficulty.tags };
+  const format = difficulty.e5 ? 'E舞原谱' : file.format === 'SSC' ? 'SSC' : 'SM';
+  const { rows, ignored } = readRows(difficulty.tags.NOTES ?? '', difficulty.mode === 'single' ? 5 : 10, difficulty.e5);
+  const holds = new Map<number, number | null>();
+  const notes: UnassignedNote[] = [];
+  const warnings: string[] = [];
+  let orphanTails = 0;
+  const { initialBpm, timing } = chartTiming(tags, format, rows, (row, time, playable) => {
     for (let pad = 0; pad < row.length; pad++) {
       switch (row[pad]) {
         case '1':
@@ -249,8 +283,7 @@ export function convertSsc(file: SscFile, difficulty: SscDifficulty): { chart: C
         }
       }
     }
-    if (!warped) seconds += stops.get(beat) ?? 0;
-  }
+  }, restoreRows);
   if ([...holds.values()].some(start => start !== null)) throw new Error(`所选 ${format} 难度存在缺少结束点的长按。`);
   if (!notes.length) throw new Error(`所选 ${format} 难度没有可播放的脚键音符。`);
   if (orphanTails) warnings.push(`跳过 ${orphanTails} 个缺少起点的长按结束标记。`);
@@ -262,7 +295,7 @@ export function convertSsc(file: SscFile, difficulty: SscDifficulty): { chart: C
       sourceVariant: difficulty.name,
       difficulty: difficulty.level,
       ...(difficulty.e5 ? { preview: 'e5' as const } : {}),
-      bpm: initialBpm,
+      bpm: initialBpm, timing,
       mode: difficulty.mode,
       notes: assignFeet(notes, difficulty.mode),
     },

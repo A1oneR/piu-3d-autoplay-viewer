@@ -13,6 +13,7 @@ export interface Chart {
   difficulty?: string;
   preview?: Preview;
   bpm: number;
+  timing?: import('./timing').TimingPoint[];
   mode: Mode;
   notes: Note[];
 }

@@ -21,7 +21,7 @@ import { NoteHighway } from './ui/NoteHighway';
 import type { HighwaySettings } from './ui/NoteHighway';
 import { ViewerUI } from './ui/ViewerUI';
 import { contentHash, footworkKey, readCheckpoint, readFootwork, readLocalAvatar, readPlaybackMedia, readPreferences, readRecentImports,
-  saveCheckpoint, saveFootwork, saveLocalAvatar, savePlaybackMedia, savePreferences } from './storage/viewerStorage';
+  reuseFootworkKey, saveCheckpoint, saveFootwork, saveLocalAvatar, savePlaybackMedia, savePreferences } from './storage/viewerStorage';
 import type { PlaybackCheckpoint, PlaybackMedia, ViewerPreferences } from './storage/viewerStorage';
 
 interface SscSource {
@@ -86,7 +86,7 @@ const manualPads = Array<boolean>(10).fill(false);
 const active = manualPads.slice();
 const loads = { chart: 0, audio: 0, vrm: 0 };
 const highwaySettings: HighwaySettings = {
-  palette: 'keys', scrollRate: preferences.scrollRate, arcadeScrollRate: preferences.arcadeScrollRate, arcadeLayouts: preferences.arcadeLayouts,
+  palette: 'keys', scrollMode: preferences.scrollMode, scrollRate: preferences.scrollRate, arcadeScrollRate: preferences.arcadeScrollRate, arcadeLayouts: preferences.arcadeLayouts,
 };
 let appliedCenterScale = preferences.e5CenterScale;
 
@@ -147,6 +147,10 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     showPreview(player.chart, visualChart);
   },
   palette: palette => { highwaySettings.palette = palette; },
+  scrollMode: scrollMode => {
+    highwaySettings.scrollMode = scrollMode;
+    rememberPreferences({ scrollMode });
+  },
   scrollRate: speed => {
     highwaySettings.scrollRate = speed;
     rememberPreferences({ scrollRate: speed });
@@ -424,8 +428,8 @@ function editFootwork(changes: readonly FootEdit[]): void {
 }
 
 function exportFootwork(): void {
-  const { title, difficulty, bpm, mode, notes } = visualChart;
-  const exported = { title, difficulty, bpm, mode, preview, notes: notes.map(note => ({ ...note, footLocked: true })) };
+  const { title, difficulty, bpm, timing, mode, notes } = visualChart;
+  const exported = { title, difficulty, bpm, timing, mode, preview, notes: notes.map(note => ({ ...note, footLocked: true })) };
   const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2) + '\n'], { type: 'application/json' }));
   const link = document.createElement('a');
   const stem = [title, difficulty].filter(Boolean).join('-').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 130);
@@ -458,6 +462,13 @@ function switchMode(mode: Mode): void {
   ui.message(remembered ? `已切换到 ${remembered.chart.title}` : '内置 Demo 已就绪');
 }
 
+function loadDifficulty(file: SscFile, index: number) {
+  const difficulty = file.difficulties[index];
+  const result = convertSsc(file, difficulty);
+  reuseFootworkKey(result.chart, () => convertSsc(file, difficulty, false).chart);
+  return result;
+}
+
 function switchSscDifficulty(index: number): void {
   if (!currentSsc || index === currentSsc.index) return;
   const { source, index: previousIndex } = currentSsc;
@@ -466,7 +477,7 @@ function switchSscDifficulty(index: number): void {
   let result = source.converted.get(index);
   if (!result) {
     try {
-      result = convertSsc(source.file, difficulty);
+      result = loadDifficulty(source.file, index);
       source.converted.set(index, result);
     } catch (error) {
       ui.setMode(player.chart.mode);
@@ -731,7 +742,7 @@ async function loadFiles(files: File[], resume?: PlaybackResume): Promise<void> 
           ui.message(`已取消导入 ${file.format}。`);
           return;
         }
-        result = convertSsc(file, file.difficulties[index]);
+        result = loadDifficulty(file, index);
         ssc = { source: { file, converted: new Map([[index, result]]) }, index };
       } else {
         if (chartFiles.length > 1) throw new Error('JSON 谱面请单独导入；同曲的 SM／SSC 文件可以一起导入。');

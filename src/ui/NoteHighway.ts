@@ -1,6 +1,8 @@
 import type { ArcadeLayouts } from '../scene/arcadeLayout';
 import type { Preview } from '../scene/layout';
 import { drawPanelArrow, LANE_COLORS } from '../scene/PanelArrow';
+import { beatAt } from '../engine/timing';
+import type { ScrollMode } from '../engine/timing';
 import { upperBound } from '../engine/chart';
 import type { Chart, Foot, Note } from '../engine/chart';
 import { footContacts } from '../engine/footContacts';
@@ -10,6 +12,7 @@ export type ArrowPalette = 'keys' | 'feet';
 
 export interface HighwaySettings {
   palette: ArrowPalette;
+  scrollMode: ScrollMode;
   scrollRate: number;
   arcadeScrollRate: number;
   arcadeLayouts: ArcadeLayouts;
@@ -25,7 +28,7 @@ interface HighwaySurface {
 
 type Hold = Extract<Note, { type: 'hold' }>;
 type Lane = { holds: Hold[]; latestEnd: number[] };
-type BracketCue = { time: number; end: number; a: number; b: number; aTime: number; bTime: number; foot: Foot };
+type BracketCue = { time: number; end: number; a: number; b: number; aTime: number; bTime: number; foot: Foot; sustained: boolean };
 
 export class NoteHighway {
   private readonly context: CanvasRenderingContext2D;
@@ -59,12 +62,13 @@ export class NoteHighway {
         const [a, b] = event.pair;
         const roll = event.staggered;
         if (roll && event.time === roll.secondTime) continue;
-        if (!roll && previous && previous.aTime === previous.bTime && previous.a === a && previous.b === b && event.time <= previous.end) {
+        const sustained = event.held.includes(a) && event.held.includes(b);
+        if (sustained && previous?.sustained && previous.a === a && previous.b === b && event.time <= previous.end) {
           previous.end = Math.max(previous.end, event.pairEnd);
         } else {
           const aTime = roll && roll.firstPad !== a ? roll.secondTime : event.time;
           const bTime = roll && roll.firstPad !== b ? roll.secondTime : event.time;
-          previous = { time: event.time, end: event.pairEnd, a, b, aTime, bTime, foot };
+          previous = { time: event.time, end: event.pairEnd, a, b, aTime, bTime, foot, sustained };
           this.brackets.push(previous);
         }
       }
@@ -98,8 +102,14 @@ export class NoteHighway {
     const scale = this.surface
       ? scrollDistance / this.surface.visibleSeconds * this.settings.arcadeScrollRate
       : Math.min(scrollDistance / 2.15, 145) * this.settings.scrollRate;
-    const visibleSeconds = scrollDistance / scale;
-    const y = (t: number) => receptor + (t - time) * scale;
+    // At 140 BPM both modes match the demo. Project both endpoints so a
+    // future tempo change never makes notes jump when crossing the receptor.
+    const follow = this.settings.scrollMode === 'bpm';
+    const positionAt = follow ? (t: number) => beatAt(this.chart, t) : (t: number) => t;
+    const pixels = follow ? scale * 60 / 140 : scale;
+    const origin = positionAt(time);
+    const visible = scrollDistance / pixels;
+    const y = (t: number) => receptor + (positionAt(t) - origin) * pixels;
 
     for (let i = 0; i < lanes; i++) {
       ctx.fillStyle = active[i] ? (keyColors ? LANE_COLORS[i % 5] : '#c1b4ff') + '1c'
@@ -113,21 +123,23 @@ export class NoteHighway {
       ctx.fillRect(center(5) - lane / 2, 0, 1, height);
     }
 
-    const beat = 60 / this.chart.bpm;
-    const grid = beat * Math.max(1, Math.ceil(18 / (beat * scale)));
-    const first = Math.ceil(time / grid) * grid;
+    const beat = follow ? 1 : 60 / this.chart.bpm;
+    const grid = beat * Math.max(1, Math.ceil(18 / (beat * pixels)));
+    const first = Math.ceil(origin / grid) * grid;
     // The small offset also keeps the loop finite for extremely large timestamps.
-    for (let i = 0; i < 48 && i * grid <= visibleSeconds; i++) {
-      const at = y(first + i * grid);
+    for (let i = 0; i < 48 && i * grid <= visible; i++) {
+      const at = receptor + (first + i * grid - origin) * pixels;
       ctx.fillStyle = '#d2c0ff15';
       ctx.fillRect(8, at, width - 16, 1);
     }
 
-    const from = time - 0.104;
-    const to = time + visibleSeconds + size * 1.4 / scale;
+    // At high BPM the pad flash can span several notes. Retire the arrow
+    // on the hit frame so the flash never hides the next foot assignment.
+    const from = follow ? time : time - 0.104;
+    const to = origin + visible + size * 1.4 / pixels;
     for (let pad = 0; pad < lanes; pad++) {
       const { holds, latestEnd } = this.lanes[pad];
-      const stop = upperBound(holds, to, note => note.time);
+      const stop = upperBound(holds, to, note => positionAt(note.time));
       for (let i = upperBound(latestEnd, from, end => end); i < stop; i++) {
         const note = holds[i];
         if (note.endTime < from) continue;
@@ -151,11 +163,11 @@ export class NoteHighway {
     }
 
     const notes = this.chart.notes;
-    const stop = upperBound(notes, to, note => note.time);
-    const bracketEnd = upperBound(this.brackets, to, bracket => bracket.time);
+    const stop = upperBound(notes, to, note => positionAt(note.time));
+    const bracketEnd = upperBound(this.brackets, to, bracket => positionAt(bracket.time));
     for (let i = upperBound(this.bracketEnds, time, end => end); i < bracketEnd; i++) {
       const bracket = this.brackets[i];
-      if (bracket.end <= time) continue;
+      if (bracket.end <= time || (follow && !bracket.sustained && Math.max(bracket.aTime, bracket.bTime) <= time)) continue;
       const aY = Math.max(receptor, y(bracket.aTime));
       const bY = Math.max(receptor, y(bracket.bTime));
       const drop = size * 1.15 + 2;

@@ -24,6 +24,8 @@ const labels: Record<string, string> = {
   '踏板': 'Pad', '踏板预览方式': 'Pad layout', 'PIU · 有栏杆': 'PIU · Bar', 'E舞成名 · 无栏杆': 'E5 · No bar',
   '难度': 'Difficulty', '角色': 'Avatar', '角色模型': 'Avatar model', '程序化人偶': 'Mannequin', '本地 VRM': 'Local VRM',
   '谱面': 'Chart', '编辑脚法': 'Footwork', '由下至上滚动的谱面': 'Upward scrolling chart',
+  '谱面流速模式': 'Scroll mode', '恒定流速': 'Constant speed', '跟随原谱 BPM': 'Follow chart BPM',
+  '变速信息无效，已使用固定 BPM。': 'Invalid timing data. Using a fixed BPM.',
   '左侧谱面流速': 'Chart speed', '谱面流速': 'Chart scroll speed', '街机屏流速': 'Screen speed',
   '左脚 L': 'Left L', '右脚 R': 'Right R', '3D 角色舞台': '3D stage', '可旋转缩放的 3D 踏板舞台': '3D dance stage with orbit and zoom',
   '箭头配色': 'Note colors', '键位色': 'By pad', '左右脚色': 'By foot', '街机屏': 'Screen',

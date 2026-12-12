@@ -1,5 +1,6 @@
 import { ArcadeLayoutEditor, layoutPanel } from './ArcadeLayoutEditor';
 import { bindLanguage, english, feedback, t } from './i18n';
+import { bpmLabel } from '../engine/timing';
 import type { Chart } from '../engine/chart';
 import type { FootEdit } from '../engine/footworkEdits';
 import type { Speed } from '../engine/PlaybackEngine';
@@ -33,6 +34,7 @@ type Callbacks = {
   mode: (value: Mode) => void;
   preview: (value: Preview) => void;
   palette: (value: ArrowPalette) => void;
+  scrollMode: (value: HighwaySettings['scrollMode']) => void;
   scrollRate: (value: number) => void;
   arcadeScrollRate: (value: number) => void;
   arcadeLayouts: (value: HighwaySettings['arcadeLayouts']) => void;
@@ -87,6 +89,7 @@ export class ViewerUI {
   private sscSelection?: (index?: number) => void;
   private readonly debugButtons: HTMLButtonElement[] = [];
   private wasPlaying = false;
+  private updateTempo?: (time: number) => void;
   private refreshChartLabels?: () => void;
   private refreshSource?: () => void;
   private audioName?: string;
@@ -97,7 +100,7 @@ export class ViewerUI {
   private scrubbing = false;
 
   constructor(private readonly root: HTMLElement, tuning: Tuning, private readonly callbacks: Callbacks,
-    display: Pick<HighwaySettings, 'arcadeLayouts' | 'scrollRate' | 'arcadeScrollRate'> & { arcadeDistance: number; e5CenterScale: number }) {
+    display: Pick<HighwaySettings, 'arcadeLayouts' | 'scrollMode' | 'scrollRate' | 'arcadeScrollRate'> & { arcadeDistance: number; e5CenterScale: number }) {
     root.innerHTML = `
       <div class="app-shell">
         <header class="topbar">
@@ -134,7 +137,15 @@ export class ViewerUI {
               <div class="scroll-control"><label for="scroll-rate">左侧谱面流速<output id="scroll-rate-value" for="scroll-rate"></output></label><input id="scroll-rate" aria-label="谱面流速" type="range" min="${scrollRange.min}" max="${scrollRange.max}" step="0.05" value="${display.scrollRate}"></div>
               <div class="scroll-control"><label for="arcade-scroll-rate">街机屏流速<output id="arcade-scroll-rate-value" for="arcade-scroll-rate"></output></label><input id="arcade-scroll-rate" aria-label="街机屏流速" type="range" min="${scrollRange.min}" max="${scrollRange.max}" step="0.05" value="${display.arcadeScrollRate}"></div>
             </div>
-            <div class="legend"><span><i></i> 左脚 L</span><span><i></i> 右脚 R</span></div>
+            <div class="legend">
+              <span><i></i> 左脚 L</span><span><i></i> 右脚 R</span>
+              <label class="scroll-mode">
+                <select id="scroll-mode" aria-label="谱面流速模式">
+                  <option value="constant">恒定流速</option>
+                  <option value="bpm">跟随原谱 BPM</option>
+                </select>
+              </label>
+            </div>
           </section>
 
           <section class="panel viewport" aria-label="3D 角色舞台">
@@ -254,6 +265,7 @@ export class ViewerUI {
     byId(root, 'ssc-cancel').addEventListener('click', () => this.cancelSscChoice());
     if (window.matchMedia('(max-width: 760px)').matches) this.root.querySelector('details')!.open = false;
     this.layoutEditor = new ArcadeLayoutEditor(root, display.arcadeLayouts, callbacks.arcadeLayouts);
+    byId<HTMLSelectElement>(root, 'scroll-mode').value = display.scrollMode;
     this.bindControls(tuning);
     this.bindDrop();
     bindLanguage(root, () => {
@@ -299,6 +311,8 @@ export class ViewerUI {
         apply(value);
       });
     };
+    const scrollMode = byId<HTMLSelectElement>(this.root, 'scroll-mode');
+    scrollMode.addEventListener('change', () => this.callbacks.scrollMode(scrollMode.value === 'bpm' ? 'bpm' : 'constant'));
     const speedText = (speed: number) => `${speed.toFixed(2).replace(/0$/, '')}×`;
     readKnob('scroll-rate', speedText, this.callbacks.scrollRate);
     readKnob('arcade-scroll-rate', speedText, this.callbacks.arcadeScrollRate);
@@ -550,7 +564,15 @@ export class ViewerUI {
     const names = preview === 'e5' ? ['左后', '左前', '中心', '右前', '右后'] : PAD_NAMES;
     this.refreshChartLabels = () => {
       const notes = chart.notes.length + ' ' + (english && chart.notes.length === 1 ? 'note' : t('音符'));
-      byId(this.root, 'chart-meta').textContent = [demo ? 'DEMO' : chart.difficulty, chart.bpm + ' BPM', notes].filter(Boolean).join(' · ');
+      const meta = byId(this.root, 'chart-meta');
+      let last = '';
+      this.updateTempo = time => {
+        const tempo = bpmLabel(chart, time);
+        if (last === tempo) return;
+        last = tempo;
+        meta.textContent = [demo ? 'DEMO' : chart.difficulty, tempo, notes].filter(Boolean).join(' · ');
+      };
+      this.updateTempo(this.callbacks.time());
       byId(this.root, 'stage-mode').textContent = preview === 'e5'
         ? t(chart.mode === 'single' ? 'E舞成名 / 单板' : 'E舞成名 / 双板')
         : (chart.mode === 'single' ? 'SINGLE / 5 KEYS' : 'DOUBLE / 10 KEYS');
@@ -641,6 +663,7 @@ export class ViewerUI {
     if (!this.scrubbing) this.slider.value = String(time);
     this.slider.setAttribute('aria-valuetext', stamp(time));
     this.slider.style.setProperty('--progress', `${(time - start) / (end - start) * 100}%`);
+    this.updateTempo?.(time);
     this.loopControls.render(loop, start, end);
   }
 }

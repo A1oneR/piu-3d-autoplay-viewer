@@ -23,6 +23,7 @@ export interface ViewerPreferences {
   manualPreview: boolean;
   arcadeLayouts: ArcadeLayouts;
   arcadeDistance: number;
+  scrollMode: import('../engine/timing').ScrollMode;
   scrollRate: number;
   arcadeScrollRate: number;
   armTuning: Record<BuiltinAvatar, RelaxedArmTuning>;
@@ -54,6 +55,7 @@ export function readPreferences(): ViewerPreferences {
       double: laneRect('double', stored?.arcadeLayouts?.double),
     },
     arcadeDistance: clamp(arcadeDistance, arcadeDistanceRange.min, arcadeDistanceRange.max, arcadeDistanceRange.initial),
+    scrollMode: stored?.scrollMode === 'bpm' ? 'bpm' : 'constant',
     scrollRate: speed(scrollRate, 1),
     arcadeScrollRate: speed(arcadeScrollRate, speed(scrollRate, 1)),
     armTuning: { 'yan-regular': arms('yan-regular'), 'yan-street': arms('yan-street') },
@@ -85,6 +87,20 @@ export function contentHash(content: string): string {
   let hash = 0xcbf29ce484222325n;
   for (const byte of new TextEncoder().encode(content)) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
   return hash.toString(16);
+}
+
+// Older imports were keyed by rounded timing positions. Keep using that
+// save slot only if the same file still produces the same indexed steps.
+export function reuseFootworkKey(chart: Chart, previous: () => Chart): void {
+  try {
+    if (localStorage.getItem(footworkKey(chart)) !== null
+      || !Object.keys(localStorage).some(key => key.startsWith('piu-viewer:footwork:v1:'))) return;
+    const old = previous();
+    if (old.notes.length !== chart.notes.length || old.notes.some((n, i) =>
+      n.pad !== chart.notes[i].pad || n.type !== chart.notes[i].type)) return;
+    const key = footworkKey(old);
+    if (localStorage.getItem(key) !== null) footworkKeys.set(chart, key);
+  } catch { /* Storage may be disabled or the legacy parser may reject the chart. */ }
 }
 
 export function readFootwork(chart: Chart): Map<number, Foot | null> {

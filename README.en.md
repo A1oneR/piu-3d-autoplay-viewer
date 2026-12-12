@@ -58,6 +58,9 @@ The viewer estimates unmarked steps from travel distance and alternating feet. I
 - By default, Single uses the left third of the screen and Double uses the middle three quarters. Both modes offer left, center and right alignment. Open **Layout** to drag the lanes in the preview, resize from the bottom right or fine-tune the rectangle with sliders. Reduce the height first to move vertically. Single and Double save layouts separately. **Reset** affects only the current mode. Adjust **Screen distance** from 0.90 to 2.20 m from the center of the platform.
 - **Chart speed** and **Screen speed** independently control scrolling from 0.25× to 8.0×. At 1.0× the arcade screen shows about 4.8 seconds ahead. Use the bottom player to change the speed of the music and animation.
 
+- Choose **Constant speed** (default) or **Follow chart BPM** below the chart. Both displays share this setting and keep their own multipliers. Beat-based scrolling follows BPM changes, stops, delays and warps. At 140 BPM it matches constant speed. At 70 BPM it runs half as fast, and at 280 BPM twice as fast. The browser remembers your choice. Audio, footwork and A/B loops keep their original timing.
+- Web and Python exports include a `timing` array with `time` in seconds, `beat` and `bpm` for each segment. If an older JSON only has a single BPM, import the original SM or SSC to recover tempo changes.
+
 ## Avatars and saved sessions
 
 The default dancer is a procedural mannequin. Use **Import VRM** or drop a VRM 0.x or 1.0 file with a humanoid skeleton and embedded textures and buffers. The adapter scales the model by leg length, measures the skinned feet for sole contact and updates SpringBone physics each frame when available.

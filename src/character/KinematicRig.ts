@@ -215,6 +215,7 @@ export class KinematicRig {
   private readonly candidatePole = new Vector3();
   private leftAvoidance = 0;
   private rightAvoidance = 0;
+  private readonly standingOffset: number;
 
   constructor(
     private readonly bones: RigBones,
@@ -237,6 +238,11 @@ export class KinematicRig {
       axis.clone().applyQuaternion(node.getWorldQuaternion(new Quaternion()).invert());
     this.ll = new Chain(bones.leftLeg, true, localSide(bones.leftLeg[0], new Vector3(-1, 0, 0)));
     this.rl = new Chain(bones.rightLeg, true, localSide(bones.rightLeg[0], new Vector3(-1, 0, 0)));
+    // A VRM's hips origin can sit well above the thigh joints even after leg scaling.
+    const hipsY = bones.hips.getWorldPosition(new Vector3()).y;
+    const standingHeight = (leg: Chain, foot: Sole) =>
+      hipsY - leg.bones[0].getWorldPosition(new Vector3()).y + leg.upperLength + leg.lowerLength + foot.height;
+    this.standingOffset = Math.max(0, Math.min(standingHeight(this.ll, sole[0]), standingHeight(this.rl, sole[1])) - 0.99);
     this.la = new Chain(bones.leftArm, false, localSide(bones.leftArm[0], new Vector3(0, 0, -1)));
     this.ra = new Chain(bones.rightArm, false, localSide(bones.rightArm[0], new Vector3(0, 0, 1)));
   }
@@ -248,6 +254,7 @@ export class KinematicRig {
     this.placeFoot(this.ll, pose.leftFoot, this.sole[0], leftYaw);
     this.placeFoot(this.rl, pose.rightFoot, this.sole[1], rightYaw);
     this.hipPosition.copy(pose.hip);
+    this.hipPosition.y += this.standingOffset * pose.resting;
     const { hips, spine, head } = this.bones;
     hips.parent!.worldToLocal(hips.position.copy(this.hipPosition));
     rotateRest(hips, this.hipsRest, pose.yaw);

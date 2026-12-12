@@ -711,7 +711,7 @@ export class FootMotionPlanner {
   // in a bracket. Sampling in chart time also works on seeks and slow playback.
   sparseRelaxation(time: number): number {
     let density = 0;
-    let holdSpace = 1;
+    let sustained = 0;
     const radius = 1.25;
     let nearestTime = -Infinity;
     let strongest = 0;
@@ -722,8 +722,11 @@ export class FootMotionPlanner {
       for (let i = start; i < steps.length && steps[i].land < time + radius; i++) {
         const step = steps[i];
         if (step.release > step.land) {
-          const gap = Math.max(step.land - time, time - step.release);
-          holdSpace = Math.min(holdSpace, MathUtils.smoothstep(gap, 0, 0.32));
+          // A planted foot supplies support even without a second hit. Bridge
+          // staggered releases and hand off to the normal idle pose after release.
+          const settled = MathUtils.smoothstep(Math.min(time, step.release) - step.land, 0.15, 0.7);
+          const fade = MathUtils.smoothstep(time - step.release, 0.5, 0.90);
+          sustained = Math.max(sustained, settled * (1 - fade));
         }
         if (step.settling || step.land <= time - radius) continue;
         const weight = 1 - MathUtils.smoothstep(Math.abs(step.land - time), 0, radius);
@@ -738,7 +741,7 @@ export class FootMotionPlanner {
       }
     }
     const run = MathUtils.smoothstep(second, 0, 0.18);
-    return 0.42 * run * holdSpace * (1 - MathUtils.smoothstep(density, 1.3, 4));
+    return Math.max(run, sustained) * (1 - MathUtils.smoothstep(density, 1.3, 4));
   }
 
   sample(foot: Foot, time: number, lift: number, out: FootSample): void {

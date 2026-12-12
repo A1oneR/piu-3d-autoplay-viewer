@@ -42,7 +42,13 @@ def timing_values(fields, key):
             continue
         try:
             beat, value = row.split("=", 1)
-            values[Fraction(beat.strip())] = Fraction(value.strip())
+            raw = beat.strip().lower()
+            position = Fraction(raw[:-1]) / 48 if raw.endswith("r") else Fraction(raw)
+            if key in ("BPMS", "STOPS", "DELAYS"):
+                row = Fraction(round(position * 48), 48)
+                if abs(position - row) <= Fraction(51, 100000):
+                    position = row
+            values[position] = Fraction(value.strip())
         except (ValueError, ZeroDivisionError) as exc:
             raise ValueError(f"Invalid #{key} entry: {row.strip()}") from exc
     return values
@@ -77,7 +83,7 @@ def note_rows(data, lanes):
                 yield index * 4 + Fraction(4 * row_index, len(rows)), row
 
 
-def timed_rows(fields, rows):
+def timed_rows(fields, rows, timeline=None):
     bpms = timing_values(fields, "BPMS")
     if not bpms or any(bpm <= 0 for bpm in bpms.values()):
         raise ValueError("#BPMS must contain positive tempos. Convert legacy negative BPM segments to #WARPS first.")
@@ -106,18 +112,23 @@ def timed_rows(fields, rows):
         bpm = bpms.get(beat, bpm)
         warped = covered(beat, warps, starts)
         if not warped:
+            paused = delays.get(beat, 0) + stops.get(beat, 0) > 0
+            if timeline is not None and (beat == 0 or beat in bpms or covered(previous, warps, starts) or paused):
+                timeline.append({"time": round(float(seconds), 6), "beat": float(beat), "bpm": 0 if paused else float(bpm)})
             seconds += delays.get(beat, 0)
         if beat in rows:
             yield beat, round(float(seconds), 6), rows[beat], not warped and not covered(beat, fakes, fake_starts)
         if not warped:
             seconds += stops.get(beat, 0)
+            if timeline is not None and paused:
+                timeline.append({"time": round(float(seconds), 6), "beat": float(beat), "bpm": float(bpm)})
         previous = beat
 
 
-def chart_notes(rows, timing, warn):
+def chart_notes(rows, timing, warn, timeline=None):
     notes, holds = [], {}
     skipped_tails = 0
-    for _, time, row, playable in timed_rows(timing, rows):
+    for _, time, row, playable in timed_rows(timing, rows, timeline):
         for pad, symbol in enumerate(row):
             if symbol in "24":
                 if pad in holds:
@@ -263,7 +274,8 @@ def main():
         fields = {**song, **chart}
         mode = MODES[chart["STEPSTYPE"].lower()]
         rows = dict(note_rows(chart.get("NOTES", ""), 5 if mode == "single" else 10))
-        notes = chart_notes(rows, fields, warn)
+        timeline = []
+        notes = chart_notes(rows, fields, warn, timeline)
         if not notes:
             raise ValueError("Selected chart contains no playable notes.")
         if args.annotations:
@@ -277,6 +289,7 @@ def main():
         result = {
             "title": song.get("TITLE") or args.ssc.stem,
             "bpm": float(bpms[bpm_beat]),
+            "timing": timeline,
             "mode": mode,
             "notes": notes,
         }

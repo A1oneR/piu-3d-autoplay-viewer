@@ -2,14 +2,16 @@ import { t } from '../ui/i18n';
 import {
   ACESFilmicToneMapping, AmbientLight, BoxGeometry, CanvasTexture, CircleGeometry, Color, CylinderGeometry,
   DirectionalLight, ExtrudeGeometry, Fog, GridHelper, Group, HemisphereLight, MathUtils, Mesh, MeshBasicMaterial,
-  BufferGeometry, LineBasicMaterial, LineSegments,
-  MeshStandardMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PointLight, Scene, SphereGeometry,
+  BufferGeometry, LineBasicMaterial, LineSegments, CurvePath, LineCurve3, QuadraticBezierCurve3, TubeGeometry,
+  MeshStandardMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, PointLight, Scene,
   Shape, SRGBColorSpace, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
-  BAR_GRIPS, BAR_RADIUS, DECK_CENTERS, E5_DECK_CENTERS, E5_DECK_WIDTH, E5_PAD_TOP,
-  E5_PADS, PAD_COLORS, PAD_PITCH, PAD_POSITIONS, PAD_TOP, PIU_PANEL_WIDTH, arcadeDistanceRange, e5PanelOutline,
+  BAR_GRIPS, BAR_RADIUS, RAIL_HALF_WIDTH, DECK_CENTERS, DECK_SPACING, PIU_MIDDLE_DEPTH, PIU_CENTER_DEPTH, PIU_GAP,
+  PIU_CORNER_DEPTH, PIU_SURFACE_DEPTH,
+  E5_DECK_CENTERS, E5_DECK_WIDTH, E5_PAD_TOP,
+  E5_PADS, PAD_PITCH, PAD_POSITIONS, PAD_TOP, PIU_PANEL_WIDTH, arcadeDistanceRange, e5PanelOutline,
 } from './layout';
 import type { Mode, Preview } from './layout';
 import type { Chart } from '../engine/chart';
@@ -19,9 +21,9 @@ import { drawPanelArrow, LANE_COLORS } from './PanelArrow';
 
 const metal = new MeshStandardMaterial({ color: 0x36364c, metalness: 0.69, roughness: 0.39 });
 const rubber = new MeshStandardMaterial({ color: 0x18182a, metalness: 0.28, roughness: 0.78 });
-const rail = new MeshStandardMaterial({ color: 0xbb2b50, metalness: 0.49, roughness: 0.29 });
+const rail = new MeshStandardMaterial({ color: 0xe31327, metalness: 0.31, roughness: 0.29 });
 const railHardware = new MeshStandardMaterial({ color: 0x7c829f, metalness: 0.77, roughness: 0.32 });
-const trim = new MeshStandardMaterial({ color: 0x8d51e6, emissive: 0x8541ed, emissiveIntensity: 1.8, metalness: 0.3 });
+
 const e5Trim = new MeshStandardMaterial({ color: 0x2edbbd, emissive: 0x23bcac, emissiveIntensity: 1.3, metalness: 0.42 });
 const arrowTextures = LANE_COLORS.map((color, pad) => {
   const canvas = document.createElement('canvas');
@@ -34,6 +36,7 @@ const arrowTextures = LANE_COLORS.map((color, pad) => {
   context.globalAlpha = 1;
   drawPanelArrow(context, pad, 64, 64, 30, color, 'note');
   const texture = new CanvasTexture(canvas);
+  texture.anisotropy = 8;
   texture.colorSpace = SRGBColorSpace;
   return texture;
 });
@@ -74,44 +77,68 @@ function addPadGlyph(deck: Group, point: Vector3, pad: number, size: number): Me
 function piuDeck(mode: Mode): Deck {
   const object = new Group();
   object.name = `PIU ${mode}`;
+  const silver = new MeshStandardMaterial({ color: 0xbec6d0, metalness: 0.36, roughness: 0.38 });
+  const steel = new MeshStandardMaterial({ color: 0x858d9c, metalness: 0.55, roughness: 0.34 });
+  const depth = PIU_SURFACE_DEPTH;
+  const rear = 0.235;
+  const middle = PIU_MIDDLE_DEPTH - PIU_GAP;
+  const fillerEnd = (depth - PIU_GAP) / 2;
+  const fillerStart = PIU_CENTER_DEPTH / 2 + PIU_GAP;
   for (const x of DECK_CENTERS[mode]) {
-    box(object, rubber, 1.055, 0.094, 1.16, x, 0.047, 0.025);
-    box(object, metal, 1.04, 0.061, 1.04, x, 0.122, 0);
-    for (const edge of [-1, 1]) {
-      box(object, trim, 0.92, 0.011, 0.011, x, 0.078, edge * 0.581 + 0.025);
-      box(object, trim, 0.01, 0.011, 0.88, x + edge * 0.527, 0.078, 0.025);
-    }
-    for (const [col, row] of [[0, -1], [-1, 0], [1, 0], [0, 1]]) {
-      box(object, rubber, 0.31, 0.02, 0.31, x + col * PAD_PITCH, PAD_TOP - 0.011, row * PAD_PITCH);
+    box(object, rubber, DECK_SPACING - 0.008, PAD_TOP - 0.046, depth + rear + 0.03, x, (PAD_TOP - 0.046) / 2, rear / 2);
+    box(object, steel, DECK_SPACING - 0.012, 0.035, depth + rear + 0.025, x, PAD_TOP - 0.029, rear / 2);
+    box(object, silver, PAD_PITCH * 3, 0.016, rear, x, PAD_TOP - 0.009, (depth + rear) / 2);
+    for (const sign of [-1, 1]) {
+      box(object, silver, PIU_PANEL_WIDTH, 0.024, middle, x + sign * PAD_PITCH, PAD_TOP - 0.012, 0);
+      box(object, silver, PIU_PANEL_WIDTH, 0.024, fillerEnd - fillerStart, x, PAD_TOP - 0.012,
+        sign * (fillerStart + fillerEnd) / 2);
     }
   }
-
   const lamps = PAD_POSITIONS[mode].map((point, i) => {
-    const color = PAD_COLORS[i % 5];
+    const center = i % 5 === 2;
     const material = new MeshStandardMaterial({
-      color: new Color(color).multiplyScalar(0.28), emissive: color,
-      emissiveIntensity: 0.12, metalness: 0.32, roughness: 0.34,
+      color: 0x111628, emissive: LANE_COLORS[i % 5], emissiveIntensity: 0.045, metalness: 0.27, roughness: 0.44,
     });
-    box(object, material, PIU_PANEL_WIDTH, 0.031, PIU_PANEL_WIDTH, point.x, point.y - 0.0155, point.z);
-    addPadGlyph(object, point, i, 0.258);
+    box(object, material, PIU_PANEL_WIDTH, 0.024, center ? PIU_CENTER_DEPTH : PIU_CORNER_DEPTH, point.x, PAD_TOP - 0.012, point.z);
+    addPadGlyph(object, point, i, 0.25);
     return material;
   });
 
   for (const [index, grips] of BAR_GRIPS[mode].entries()) {
     const bar = new Group();
     bar.name = `PIU ${index + 1}P rail`;
-    tube(bar, grips[0], grips[1], BAR_RADIUS, rail);
-    for (const grip of grips) {
-      const bottom = new Vector3(grip.x, 0.088, grip.z - 0.102);
-      const bend = new Vector3(grip.x, grip.y - 0.10, grip.z);
-      tube(bar, bottom, bend, BAR_RADIUS, rail);
-      tube(bar, bend, grip, BAR_RADIUS, rail);
-      const end = new Mesh(new SphereGeometry(BAR_RADIUS, 18, 12), rail);
-      end.position.copy(grip);
-      end.castShadow = true;
-      bar.add(end);
-      box(bar, railHardware, 0.107, 0.047, 0.20, bottom.x, bottom.y, bottom.z);
+    const x = DECK_CENTERS[mode][index];
+    const { y, z } = grips[0];
+    const path = new CurvePath<Vector3>();
+    const points: Vector3[] = [];
+    for (const sign of [-1, 1]) {
+      const outer = mode === 'single' || sign === (index === 0 ? -1 : 1);
+      const side = x + sign * RAIL_HALF_WIDTH;
+      const base = new Vector3(side, PAD_TOP, z);
+      const upright = [base];
+      if (outer) upright.push(new Vector3(side, y - 0.68, z),
+        new Vector3(side - sign * 0.181, y - 0.345, z), new Vector3(side, y - 0.218, z));
+      upright.push(new Vector3(side, y, z));
+      points.push(...(sign < 0 ? upright : upright.reverse()));
+      box(bar, railHardware, 0.094, 0.014, 0.092, side, PAD_TOP + 0.007, z);
+      tube(bar, base, base.clone().setY(PAD_TOP + 0.035), BAR_RADIUS * 1.45, railHardware);
     }
+    // Trim each straight segment to a tangent rounded corner.
+    let from = points[0];
+    for (let i = 1; i < points.length - 1; i++) {
+      const corner = points[i];
+      const inset = corner.y === y ? 0.05 : 0.06;
+      const start = corner.clone().lerp(points[i - 1], inset / corner.distanceTo(points[i - 1]));
+      const end = corner.clone().lerp(points[i + 1], inset / corner.distanceTo(points[i + 1]));
+      path.add(new LineCurve3(from, start));
+      path.add(new QuadraticBezierCurve3(start, corner, end));
+      from = end;
+    }
+    path.add(new LineCurve3(from, points[points.length - 1]));
+    const frame = new Mesh(new TubeGeometry(path, 128, BAR_RADIUS, 14, false), rail);
+    frame.castShadow = true;
+    bar.add(frame);
+    tube(bar, grips[0], grips[1], BAR_RADIUS * 1.14, rubber);
     object.add(bar);
   }
   return { object, lamps };
@@ -177,6 +204,9 @@ export class Stage {
   readonly scene = new Scene();
   readonly renderer: WebGLRenderer;
   private readonly camera = new PerspectiveCamera(35, 1, 0.05, 50);
+  private readonly angles = [30, 29, 34].map(fov => new PerspectiveCamera(fov, 1, 0.05, 50));
+  private readonly multiView = document.getElementById('multi-view')!;
+  private readonly cells = this.multiView.querySelectorAll<HTMLElement>('.angle');
   private readonly controls: OrbitControls;
   private readonly display: ArcadeDisplay;
   private readonly decks = {
@@ -187,11 +217,16 @@ export class Stage {
   private preview: Preview = 'piu';
   private measuredWidth = 0;
   private measuredHeight = 0;
+  private readonly keyLight = new DirectionalLight(0xebdeff, 3.1);
+  private multiActive = false;
+  private resolutionScale = 1;
+  private sampleStart = 0;
+  private sampleFrames = 0;
+  private fastWindows = 0;
 
   constructor(private readonly container: HTMLElement, settings: HighwaySettings) {
-    this.display = new ArcadeDisplay(settings);
+    this.display = new ArcadeDisplay(settings, this.multiView.querySelector<HTMLCanvasElement>('#multi-score')!);
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.17;
@@ -221,7 +256,7 @@ export class Stage {
     this.scene.add(floor, platformOutline, grid, this.display.object);
     for (const decks of Object.values(this.decks)) this.scene.add(decks.single.object, decks.double.object);
 
-    const key = new DirectionalLight(0xebdeff, 3.1);
+    const key = this.keyLight;
     key.position.set(-3, 6, -4);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -296,25 +331,110 @@ export class Stage {
   setPadActive(padIndex: number, isActive: boolean): void {
     const lamp = this.decks[this.preview][this.mode].lamps[padIndex];
     if (!lamp) return;
-    lamp.emissiveIntensity = isActive ? 2.15 : 0.12;
+    lamp.emissiveIntensity = isActive ? 2.15 : this.preview === 'piu' ? 0.045 : 0.12;
   }
 
   setDisplayChart(chart: Chart, preview: Preview): void {
     this.display.setChart(chart, preview);
   }
 
-  render(time: number, active: readonly boolean[], combo: number): void {
+  // Use real frame intervals, independent of playback rate. Require sustained
+  // headroom before raising resolution again to avoid resizing on transient spikes.
+  private tuneResolution(now: number): void {
+    const elapsed = now - this.sampleStart;
+    if (elapsed < 1000) {
+      this.sampleFrames++;
+      return;
+    }
+    const fps = (this.sampleFrames + 1) * 1000 / elapsed;
+    this.sampleFrames = 0;
+    this.sampleStart = now;
+    this.fastWindows = elapsed < 1250 && fps >= 58 ? this.fastWindows + 1 : 0;
+    if (elapsed < 1250 && fps < 48) this.resolutionScale = Math.max(0.7, this.resolutionScale - 0.15);
+    if (this.fastWindows >= 5) {
+      this.resolutionScale = Math.min(1, this.resolutionScale + 0.15);
+      this.fastWindows = 0;
+    }
+  }
+
+  render(time: number, active: readonly boolean[], combo: number, now: number): void {
     const { clientWidth: width, clientHeight: height } = this.container;
     if (width <= 0 || height <= 0) return;
-    if (width !== this.measuredWidth || height !== this.measuredHeight) {
+    const multi = !this.multiView.hidden;
+    const resized = width !== this.measuredWidth || height !== this.measuredHeight;
+    if (multi !== this.multiActive) {
+      this.multiActive = multi;
+      const shadow = this.keyLight.shadow;
+      shadow.map?.dispose();
+      shadow.map = null;
+      shadow.mapSize.setScalar(multi ? 1024 : 2048);
+      shadow.radius = multi ? 1.5 : 3;
+      this.resolutionScale = 1;
+      this.sampleStart = now;
+      this.sampleFrames = this.fastWindows = 0;
+    } else if (multi) this.tuneResolution(now);
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const ratio = multi ? Math.min(dpr, 1.5) * this.resolutionScale : dpr;
+    if (resized || this.renderer.getPixelRatio() !== ratio) {
       this.measuredWidth = width;
       this.measuredHeight = height;
-      this.renderer.setSize(width, height, false);
-      this.fitCamera(width / height);
+      this.renderer.setDrawingBufferSize(width, height, ratio);
+      if (resized) this.fitCamera(width / height);
     }
+    this.controls.enabled = !multi;
+    if (this.display.object.visible || multi) this.display.render(time, active, combo);
+    if (multi) return this.renderAngles(width, height);
     this.controls.update();
-    if (this.display.object.visible) this.display.render(time, active, combo);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private renderAngles(width: number, height: number): void {
+    const renderer = this.renderer;
+    const display = this.display.object;
+    const visible = display.visible;
+    const shadows = renderer.shadowMap.autoUpdate;
+    const autoUpdate = this.scene.matrixWorldAutoUpdate;
+    const double = this.mode === 'double';
+    const offset = visible ? this.displayFocusOffset() : 0;
+    renderer.setScissorTest(true);
+    try {
+      // The pose and stage are identical across the three camera passes.
+      if (autoUpdate) this.scene.updateMatrixWorld();
+      this.scene.matrixWorldAutoUpdate = false;
+      for (const [i, camera] of this.angles.entries()) {
+        const cell = this.cells[i];
+        const w = cell.clientWidth, h = cell.clientHeight;
+        if (!w || !h) continue;
+        const x = cell.offsetLeft, y = height - cell.offsetTop - h;
+        renderer.setViewport(x, y, w, h);
+        renderer.setScissor(x, y, w, h);
+        // Only the rear view includes the cabinet. Keep the front and foot shots clear.
+        display.visible = i === 0 && visible;
+        camera.aspect = w / h;
+        if (i === 2) {
+          camera.position.set(0, 2.78, 1.64);
+          camera.lookAt(0, 0.36, 0);
+          camera.zoom = Math.min(1.04, camera.aspect / (double ? 1.48 : 0.93));
+        } else {
+          const rear = i === 0;
+          const z = rear && visible ? -0.33 + offset : 0.04;
+          camera.position.set(rear ? -2.75 : -2.22, rear ? 2.22 : 1.93, z + (rear ? 3.81 : -4.03));
+          camera.lookAt(0, display.visible ? 0.92 : 0.86, z);
+          const minAspect = (double ? 1.10 : 0.78) + (display.visible ? 0.3 - offset : 0);
+          const framing = display.visible ? (double ? 0.81 : 0.88) / (1 + Math.max(0, -offset) * 0.3) : 1;
+          camera.zoom = Math.min(framing, camera.aspect / minAspect);
+        }
+        camera.updateProjectionMatrix();
+        renderer.render(this.scene, camera);
+        renderer.shadowMap.autoUpdate = false;
+      }
+    } finally {
+      display.visible = visible;
+      this.scene.matrixWorldAutoUpdate = autoUpdate;
+      renderer.shadowMap.autoUpdate = shadows;
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, width, height);
+    }
   }
 
   private fitCamera(aspect: number): void {

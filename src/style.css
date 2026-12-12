@@ -112,6 +112,56 @@ h2 { font-size: 14px; letter-spacing: 0.02em; font-weight: 700; }
 #arrow-palette, #toggle-arcade, #arcade-side { min-height: 34px; pointer-events: auto; background: #191427e8; }
 #toggle-arcade[aria-pressed="true"] { color: #dcc3ff; border-color: #8362a8; }
 .camera-button { pointer-events: auto; background: #191427d9; min-height: 34px; }
+.camera-actions { display: flex; gap: 5px; margin-left: auto; }
+.leave-view, .multi-camera .enter-view, .multi-camera #reset-camera,
+.multi-camera .stage-display-controls, .multi-camera .viewport-bottom,
+.multi-camera .topbar, .multi-camera .chart-panel, .multi-camera .debug-panel, .multi-camera footer { display: none; }
+.multi-camera .leave-view { display: inline; }
+.multi-camera { overflow: hidden; }
+.multi-camera .app-shell {
+  position: fixed; inset: 0; z-index: 20; padding: 0; margin: 0; max-width: none; min-height: 0; height: 100dvh;
+  background: #0d0c15; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); gap: 0;
+}
+.multi-camera .workspace { display: contents; }
+.multi-camera .viewport, .multi-camera .player { border-radius: 0; border: 0; min-height: 0; }
+.multi-camera .viewport { grid-area: 1 / 1; }
+.multi-camera .player { grid-area: 2 / 1; padding-block: 8px; border-top: 1px solid #514567; }
+.multi-camera .viewport-top { top: 8px; right: 8px; }
+.multi-camera #stage canvas { cursor: default; }
+#multi-view {
+  position: absolute; inset: 0; display: grid; overflow: hidden; pointer-events: none;
+  grid-template-columns: 31% 19% 29% 21%; grid-template-rows: 50% 50%;
+  grid-template-areas: "rear rear front front" "steps score score feet";
+}
+#multi-view > div { min-width: 0; min-height: 0; position: relative; }
+#multi-view > div::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px #615677; }
+.rear { grid-area: rear; }
+.front { grid-area: front; }
+.steps { grid-area: steps; }
+.angle span {
+  position: absolute; top: 10px; left: 12px; color: #d7d1ea; padding: 4px 9px;
+  border-radius: 5px; background: #100f1ebd; font-size: 12px; letter-spacing: .06em;
+}
+.score-view { grid-area: score; background: #0b101c; }
+.feet-view { grid-area: feet; background: #141321; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.multi-legend { display: flex; gap: 8px; padding: 5px 9px 0; font: 11px var(--mono); color: #c8bfda; }
+.multi-legend span:first-child { color: #62e7d6; }
+.multi-legend span:nth-child(2) { color: #ff8ca9; }
+#multi-tempo { margin-left: auto; }
+#multi-view canvas { display: block; width: 100%; height: 100%; min-height: 0; min-width: 0; }
+#multi-score { object-fit: contain; }
+@media (max-aspect-ratio: 1/1) {
+  #multi-view {
+    grid-template-columns: 50% 50%; grid-template-rows: 32% 32% 36%;
+    grid-template-areas: "rear front" "steps steps" "score feet";
+  }
+  .angle span { top: 5px; left: 5px; font-size: 10px; padding: 3px 5px; }
+  .multi-camera .viewport-top { top: 4px; right: 4px; }
+}
+@media (max-height: 500px) {
+  .multi-camera .player { padding-block: 3px; }
+  .multi-camera .angle span { font-size: 10px; padding: 2px 5px; top: 5px; left: 5px; }
+}
 .stage-error { position: absolute; top: 50%; left: 10%; right: 10%; padding: 15px; background: #231d35; border: 1px solid #a85c82; border-radius: 10px; color: #ffb3c5; white-space: pre-line; }
 .debug-panel { align-self: start; }
 .debug-panel:has(details[open]) { align-self: stretch; }

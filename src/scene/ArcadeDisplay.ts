@@ -16,11 +16,10 @@ const screenHeight = screenWidth * height / width;
 
 export class ArcadeDisplay {
   readonly object = new Group();
-  private readonly screen = document.createElement('canvas');
   private readonly playfield = document.createElement('canvas');
   private readonly field = { ...screenArea, receptorY: 28, maxArrowRadius: 16, visibleSeconds: 4.8 };
-  private readonly context = this.screen.getContext('2d')!;
-  private readonly texture = new CanvasTexture(this.screen);
+  private readonly context: CanvasRenderingContext2D;
+  private readonly texture: CanvasTexture;
   private highway?: NoteHighway;
   private chart?: Chart;
   private preview: Preview = 'piu';
@@ -31,11 +30,14 @@ export class ArcadeDisplay {
   private lastScrollRate = NaN;
   private lastLayout?: LaneRect;
 
-  constructor(private readonly settings: HighwaySettings) {
+  constructor(private readonly settings: HighwaySettings, screen: HTMLCanvasElement) {
     this.object.name = 'Arcade score display';
     this.object.position.z = -arcadeDistanceRange.initial;
-    this.screen.width = width;
-    this.screen.height = height;
+    // The multiview panel is also the cabinet texture, including both HUD bars.
+    screen.width = width;
+    screen.height = height;
+    this.context = screen.getContext('2d')!;
+    this.texture = new CanvasTexture(screen);
     this.texture.colorSpace = SRGBColorSpace;
     this.texture.generateMipmaps = false;
     this.texture.minFilter = LinearFilter;

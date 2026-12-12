@@ -150,6 +150,16 @@ export class ViewerUI {
 
           <section class="panel viewport" aria-label="3D 角色舞台">
             <div id="stage"></div>
+            <div id="multi-view" hidden>
+              <div class="angle rear"><span>后侧</span></div>
+              <div class="angle front"><span>正面</span></div>
+              <div class="angle steps"><span>脚部俯视</span></div>
+              <div class="score-view"><canvas id="multi-score" aria-label="街机谱面"></canvas></div>
+              <div class="feet-view">
+                <div class="multi-legend"><span>左脚 L</span><span>右脚 R</span><span id="multi-tempo"></span></div>
+                <canvas id="multi-feet" aria-label="脚法谱面"></canvas>
+              </div>
+            </div>
             <div class="viewport-top">
               <div class="stage-display-controls">
                 <select id="arrow-palette" aria-label="箭头配色"><option value="keys">键位色</option><option value="feet">左右脚色</option></select>
@@ -157,7 +167,12 @@ export class ViewerUI {
                 <select id="arcade-side" aria-label="街机谱道位置"><option value="left">谱道靠左</option><option value="right">谱道靠右</option><option value="center">谱道居中</option><option value="custom" hidden>自定义</option></select>
                 ${layoutPanel}
               </div>
-              <button id="reset-camera" class="tool camera-button" type="button"><span aria-hidden="true">⟲</span> 重置镜头</button>
+              <div class="camera-actions">
+                <button id="reset-camera" class="tool camera-button" type="button"><span aria-hidden="true">⟲</span> 重置镜头</button>
+                <button id="expand-view" class="tool camera-button" type="button" aria-controls="multi-view" aria-expanded="false">
+                  <span class="enter-view">⛶ 多机位</span><span class="leave-view">退出多机位</span>
+                </button>
+              </div>
             </div>
             <div class="viewport-bottom"><span id="stage-mode"></span><span>拖动旋转 · 滚轮缩放</span></div>
             <div id="stage-error" class="stage-error" hidden></div>
@@ -331,6 +346,19 @@ export class ViewerUI {
     this.rig.addEventListener('change', () => this.callbacks.character(this.rig.value as AvatarSelection));
     this.playButton.addEventListener('click', this.callbacks.play);
     byId(this.root, 'reset-camera').addEventListener('click', this.callbacks.resetCamera);
+    const expand = byId(this.root, 'expand-view');
+    const views = byId(this.root, 'multi-view');
+    const toggleView = () => {
+      const open = Boolean(views.hidden);
+      views.hidden = !open;
+      document.body.classList.toggle('multi-camera', open);
+      expand.setAttribute('aria-expanded', String(open));
+      expand.blur();
+    };
+    expand.addEventListener('click', toggleView);
+    window.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !views.hidden && !document.querySelector('dialog[open]')) toggleView();
+    });
     byId(this.root, 'reset-demo').addEventListener('click', this.callbacks.demo);
     byId(this.root, 'clear-audio').addEventListener('click', this.callbacks.clearAudio);
 
@@ -570,6 +598,7 @@ export class ViewerUI {
         const tempo = bpmLabel(chart, time);
         if (last === tempo) return;
         last = tempo;
+        byId(this.root, 'multi-tempo').textContent = tempo;
         meta.textContent = [demo ? 'DEMO' : chart.difficulty, tempo, notes].filter(Boolean).join(' · ');
       };
       this.updateTempo(this.callbacks.time());

@@ -301,6 +301,15 @@ export class KinematicRig {
       roll = nextRoll;
       rotateRest(spine, this.spineRest, pose.chestYaw, lean, roll, bend);
     }
+    // A high resting pelvis can put the rail just out of reach on shorter arms.
+    if (pose.hasRail) {
+      const drop = Math.min(0.06, Math.max(0, this.gripDrop(this.la), this.gripDrop(this.ra)));
+      if (drop > 0.0002) {
+        this.hipPosition.y -= drop;
+        hips.parent!.worldToLocal(hips.position.copy(this.hipPosition));
+        hips.updateWorldMatrix(false, true);
+      }
+    }
     rotateRest(head, this.headRest, pose.chestYaw * (pose.hasRail ? 0.67 : 0.82), -0.055, roll * 0.35, pose.chestRoll * 0.3);
     const kneeYaw = pose.yaw;
     const kneeTracking = pose.hasRail ? 0 : 0.55;
@@ -416,6 +425,13 @@ export class KinematicRig {
   private placeFoot(chain: Chain, point: Vector3, sole: Sole, yaw: number): void {
     this.soleOffset.set(-sole.centerX, sole.height, -sole.centerZ).applyAxisAngle(Y, yaw);
     chain.target.copy(point).add(this.soleOffset);
+  }
+
+  private gripDrop(chain: Chain): number {
+    if (this.gripGap(chain) <= 0.0002) return 0;
+    const reach = chain.upperLength + chain.lowerLength - 0.0002;
+    const horizontal = Math.hypot(chain.root.x - chain.target.x, chain.root.z - chain.target.z);
+    return chain.root.y - chain.target.y - Math.sqrt(Math.max(0, reach * reach - horizontal * horizontal));
   }
 
   private gripGap(chain: Chain): number {

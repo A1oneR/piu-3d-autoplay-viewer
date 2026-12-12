@@ -36,7 +36,8 @@ export class NoteHighway {
   private brackets: BracketCue[] = [];
   private bracketEnds: number[] = [];
   constructor(private readonly canvas: HTMLCanvasElement, private chart: Chart,
-    private readonly settings: HighwaySettings, private readonly surface?: HighwaySurface) {
+    private readonly settings: HighwaySettings, private readonly surface?: HighwaySurface,
+    private readonly multiview?: 'feet') {
     this.context = canvas.getContext('2d')!;
     this.setChart(chart);
   }
@@ -95,8 +96,8 @@ export class NoteHighway {
     const lanes = this.lanes.length;
     const lane = (width - 16) / lanes;
     const size = Math.min(this.surface?.maxArrowRadius ?? 16, lane * 0.34);
-    const keyColors = this.settings.palette === 'keys';
-    const receptor = this.surface?.receptorY ?? 44;
+    const keyColors = !this.multiview && this.settings.palette === 'keys';
+    const receptor = this.surface?.receptorY ?? (this.multiview ? size + 14 : 44);
     const center = (pad: number) => 8 + (pad + 0.5) * lane;
     const scrollDistance = height - receptor;
     const scale = this.surface

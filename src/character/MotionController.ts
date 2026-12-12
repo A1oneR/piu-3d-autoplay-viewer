@@ -107,7 +107,7 @@ export class MotionController {
     const impact = Math.max(this.left.impact, this.right.impact);
     const weightCenter = MathUtils.lerp(l.x, r.x, ratio);
     // Near a far edge, counterbalance inward so the opposite hand can keep its grip.
-    const x = doubleRail ? MathUtils.lerp(weightCenter, MathUtils.clamp(weightCenter, -0.37, 0.37), 0.77) : weightCenter;
+    const x = doubleRail ? MathUtils.lerp(weightCenter, MathUtils.clamp(weightCenter, -0.255, 0.255), 0.91) : weightCenter;
     const weightedDepth = MathUtils.lerp(l.z, r.z, ratio);
     const z = hasRail ? MathUtils.clamp(weightedDepth * 0.39 + 0.17, 0.037, 0.30) : weightedDepth * 0.88 - 0.025;
     const idle = Math.min(this.left.resting, this.right.resting);
@@ -156,9 +156,9 @@ export class MotionController {
     } else {
       const [[min, max]] = BAR_GRIPS.single;
       const rawCenter = Math.sign(hip.x) * Math.max(0, Math.abs(hip.x) - 0.17);
-      const handCenter = MathUtils.clamp(rawCenter, min.x + 0.25, max.x - 0.25);
-      leftGrip.set(MathUtils.lerp(leftGrip.x, handCenter - 0.23, follow), min.y + BAR_RADIUS * 0.53, min.z - BAR_RADIUS);
-      rightGrip.set(MathUtils.lerp(rightGrip.x, handCenter + 0.23, follow), max.y + BAR_RADIUS * 0.53, max.z - BAR_RADIUS);
+      const handCenter = MathUtils.clamp(rawCenter, min.x + 0.22, max.x - 0.22);
+      leftGrip.set(MathUtils.lerp(leftGrip.x, handCenter - 0.20, follow), min.y + BAR_RADIUS * 0.53, min.z - BAR_RADIUS);
+      rightGrip.set(MathUtils.lerp(rightGrip.x, handCenter + 0.20, follow), max.y + BAR_RADIUS * 0.53, max.z - BAR_RADIUS);
     }
     this.snap = false;
     return this.pose;

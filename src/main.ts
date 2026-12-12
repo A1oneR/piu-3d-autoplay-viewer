@@ -198,6 +198,9 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
 }, { ...highwaySettings, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
 ui.setArmTuning(arms.default);
 const highway = new NoteHighway(ui.highway, charts.single, highwaySettings);
+const multiView = document.getElementById('multi-view')!;
+const footHighway = new NoteHighway(multiView.querySelector<HTMLCanvasElement>('#multi-feet')!,
+  charts.single, highwaySettings, undefined, 'feet');
 
 try {
   stage = new Stage(ui.stage, highwaySettings);
@@ -246,9 +249,10 @@ function frame(now: number): void {
     // Keep turns and knee avoidance in step with the chart during slow motion.
     const poseDelta = wasPlaying ? delta * player.rate : delta;
     character.update(motion.sample(time, poseDelta), poseDelta);
-    stage.render(time, active, combo);
+    stage.render(time, active, combo, now);
   }
-  highway.render(time, active);
+  if (multiView.hidden) highway.render(time, active);
+  else footHighway.render(time, active);
   ui.render(time, player.startTime, player.duration, combo, player.playing, player.loop);
   requestAnimationFrame(frame);
 }
@@ -387,6 +391,7 @@ function applyFootwork(chart: Chart): void {
   visualChart = chart;
   motion.setChart(visualChart, preview);
   highway.setChart(visualChart, preview);
+  footHighway.setChart(visualChart, preview);
   stage?.setDisplayChart(visualChart, preview);
   ui.setFootwork(visualChart, preview);
 }

@@ -3,7 +3,9 @@ import type { Material } from 'three';
 import { KinematicRig } from './KinematicRig';
 import type { Character, Limb } from './KinematicRig';
 import type { BodyPose } from './MotionController';
-import type { RelaxedArmTuning } from './avatars';
+import { attachBrightness } from './modelBrightness';
+import { defaultRelaxedArms } from './avatars';
+import type { ModelTuning } from './avatars';
 
 const shell = new MeshStandardMaterial({ color: 0xb8bfd7, roughness: 0.4, metalness: 0.32 });
 const suit = new MeshStandardMaterial({ color: 0x222238, roughness: 0.65, metalness: 0.2 });
@@ -91,7 +93,9 @@ export class ProceduralCharacter implements Character {
   readonly object = new Group();
   private readonly rig: KinematicRig;
 
-  constructor(relaxedArms?: RelaxedArmTuning) {
+  private readonly shells: Material[];
+
+  constructor(readonly tuning: ModelTuning = { ...defaultRelaxedArms, brightness: 100 }) {
     const hips = group(this.object, 'Hips', 0, 1.01, 0);
     const spine = group(hips, 'Spine', 0, 0.085, 0);
     const chest = group(spine, 'Chest', 0, 0.15, 0);
@@ -115,8 +119,23 @@ export class ProceduralCharacter implements Character {
     const rightLeg = leg(hips, 1, right);
     const leftArm = arm(chest, -1, left);
     const rightArm = arm(chest, 1, right);
+    // Keep geometry shared, but never share brightness uniforms between dancers.
+    const materials = new Map<Material, Material>();
+    const local = (source: Material): Material => {
+      let mat = materials.get(source);
+      if (!mat) {
+        mat = source.clone();
+        attachBrightness(mat, tuning);
+        materials.set(source, mat);
+      }
+      return mat;
+    };
+    this.shells = [shell, ...playerShells].map(local);
+    this.object.traverse(node => {
+      if (node instanceof Mesh) node.material = local(node.material);
+    });
     this.object.updateWorldMatrix(true, true);
-    this.rig = new KinematicRig({ hips, spine, chest, head, leftLeg, rightLeg, leftArm, rightArm }, [sole, sole], undefined, relaxedArms);
+    this.rig = new KinematicRig({ hips, spine, chest, head, leftLeg, rightLeg, leftArm, rightArm }, [sole, sole], undefined, tuning);
   }
 
   update(pose: BodyPose, delta?: number): void {
@@ -125,8 +144,8 @@ export class ProceduralCharacter implements Character {
 
   setPlayer(index?: 0 | 1): void {
     this.object.traverse(node => {
-      if (node instanceof Mesh && (node.material === shell || playerShells.includes(node.material))) {
-        node.material = index === undefined ? shell : playerShells[index];
+      if (node instanceof Mesh && this.shells.includes(node.material)) {
+        node.material = this.shells[index === undefined ? 0 : index + 1];
       }
     });
   }

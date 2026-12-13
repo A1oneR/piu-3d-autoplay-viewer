@@ -201,6 +201,11 @@ details[open] summary span { transform: rotate(225deg) translate(-2px, -2px); }
 .tuning label span { display: flex; justify-content: space-between; gap: 4px; font-size: 12px; color: #d7cbe8; }
 .tuning output { color: var(--violet); font: 11px var(--mono); }
 .e5-tuning { min-width: 0; margin: 14px 0 0; padding: 10px 0 0; border: 0; border-top: 1px solid var(--line); }
+#tuning-player { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#tuning-player .tool { min-height: 28px; justify-content: center; }
+#tune-1[aria-pressed="true"] { color: #ff9ba6; background: #46232f; border-color: #cb5967; }
+#tune-2[aria-pressed="true"] { color: #acd3ff; background: #1d3555; border-color: #518fda; }
+#model-tuning label:has(input:disabled) { opacity: 0.48; }
 .e5-tuning legend { padding-right: 8px; color: var(--muted); font-size: 11px; }
 .e5-tuning:disabled { opacity: 0.48; }
 input[type="range"] {

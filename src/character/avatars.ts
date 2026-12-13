@@ -6,6 +6,12 @@ export const builtinAvatars = {
 export type BuiltinAvatar = keyof typeof builtinAvatars;
 export type AvatarSelection = 'default' | 'vrm' | BuiltinAvatar;
 
+export interface ModelTuning extends RelaxedArmTuning {
+  brightness: number;
+}
+
+export const brightnessRange = { min: 10, max: 200 };
+
 export interface RelaxedArmTuning {
   abduction: number;
   wristTilt: number;

@@ -1,5 +1,5 @@
-import { builtinRelaxedArms, hasBuiltinAvatar, relaxedArmLimit } from '../character/avatars';
-import type { AvatarSelection, BuiltinAvatar, RelaxedArmTuning } from '../character/avatars';
+import { brightnessRange, builtinRelaxedArms, defaultRelaxedArms, hasBuiltinAvatar, relaxedArmLimit } from '../character/avatars';
+import type { AvatarSelection, BuiltinAvatar, ModelTuning, RelaxedArmTuning } from '../character/avatars';
 import { hasInferredFoot } from '../engine/chart';
 import type { Chart, Foot } from '../engine/chart';
 import { loopSelection } from '../engine/LoopRange';
@@ -39,6 +39,44 @@ export interface ViewerPreferences {
 function readJSON(key: string): unknown {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null'); }
   catch { return undefined; }
+}
+
+const tuningKeys = new WeakMap<ModelTuning, string>();
+
+// The existing per-avatar arm settings seed both players. Each new profile
+// owns its live values even if the same model is loaded twice.
+export function readModelTuning(player: 1 | 2, id: string, initial = defaultRelaxedArms): ModelTuning {
+  const key = 'piu-viewer:model:v1:' + player + ':' + id;
+  const saved = readJSON(key) as Partial<ModelTuning> | null;
+  const value = (n: unknown, fallback: number, min: number, max: number) =>
+    typeof n === 'number' && Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+  const tuning = {
+    brightness: value(saved?.brightness, 100, brightnessRange.min, brightnessRange.max),
+    abduction: value(saved?.abduction, initial.abduction, 0, relaxedArmLimit.abduction),
+    wristTilt: value(saved?.wristTilt, initial.wristTilt, 0, relaxedArmLimit.wristTilt),
+  };
+  tuningKeys.set(tuning, key);
+  return tuning;
+}
+
+export function saveModelTuning(tuning: ModelTuning): boolean {
+  const key = tuningKeys.get(tuning);
+  if (!key) return false;
+  try {
+    localStorage.setItem(key, JSON.stringify(tuning));
+    return true;
+  } catch { return false; }
+}
+
+export async function localModelId(data: ArrayBuffer): Promise<string> {
+  if (globalThis.crypto?.subtle) {
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+    return 'vrm-' + Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('');
+  }
+  // Non-secure LAN previews have no SubtleCrypto.
+  let hash = 2166136261;
+  for (const byte of new Uint8Array(data)) hash = Math.imul(hash ^ byte, 16777619);
+  return 'vrm-' + data.byteLength + '-' + (hash >>> 0).toString(16);
 }
 
 export function readPreferences(): ViewerPreferences {

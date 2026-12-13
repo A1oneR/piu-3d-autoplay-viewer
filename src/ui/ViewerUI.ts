@@ -7,8 +7,8 @@ import type { Speed } from '../engine/PlaybackEngine';
 import type { SscDifficulty } from '../engine/parseSsc';
 import type { LoopPoint, LoopSelection } from '../engine/LoopRange';
 import type { Tuning } from '../character/MotionController';
-import { builtinAvatars, hasBuiltinAvatar, relaxedArmLimit } from '../character/avatars';
-import type { AvatarSelection, RelaxedArmTuning } from '../character/avatars';
+import { brightnessRange, builtinAvatars, hasBuiltinAvatar, relaxedArmLimit } from '../character/avatars';
+import type { AvatarSelection, ModelTuning } from '../character/avatars';
 import { ARROWS, PAD_NAMES, arcadeDistanceRange, e5CenterRange } from '../scene/layout';
 import type { StageStyle } from '../scene/layout';
 import type { Mode, Preview } from '../scene/layout';
@@ -44,7 +44,8 @@ type Callbacks = {
   stageStyle: (value: StageStyle) => void;
   lightChart: (value: boolean) => void;
   coop: (value: boolean) => void;
-  armTuning: (key: keyof RelaxedArmTuning, value: number) => void;
+  tuningPlayer: (owner: 1 | 2) => void;
+  modelTuning: (key: keyof ModelTuning, value: number) => void;
   e5CenterScale: (value: number) => void;
   showArcade: (value: boolean) => void;
   difficulty: (index: number) => void;
@@ -232,10 +233,18 @@ export class ViewerUI {
               <summary><h2>动作调校</h2><span aria-hidden="true"></span></summary>
               <div class="debug-body">
                 <div class="tuning" id="tuning"></div>
-                <fieldset class="tuning e5-tuning" id="e5-tuning" disabled>
-                  <legend>E舞</legend>
+                <fieldset class="tuning e5-tuning" id="model-tuning">
+                  <legend>角色调校</legend>
+                  <div id="tuning-player" hidden>
+                    <button type="button" class="tool" id="tune-1" aria-pressed="true">1P</button>
+                    <button type="button" class="tool" id="tune-2" aria-pressed="false">2P</button>
+                  </div>
+                  <label><span>模型亮度<output></output></span><input type="range" id="model-brightness" min="${brightnessRange.min}" max="${brightnessRange.max}" step="1"></label>
                   <label><span>手臂外展<output></output></span><input type="range" id="arm-abduction" min="0" max="${relaxedArmLimit.abduction}" step="0.5"></label>
                   <label><span>手腕外倾<output></output></span><input type="range" id="wrist-tilt" min="0" max="${relaxedArmLimit.wristTilt}" step="0.5"></label>
+                </fieldset>
+                <fieldset class="tuning e5-tuning" id="e5-tuning" disabled>
+                  <legend>E舞</legend>
                   <label><span>中键大小<output></output></span><input type="range" id="e5-center-scale" min="${e5CenterRange.min}" max="${e5CenterRange.max}" step="0.01" value="${display.e5CenterScale}"></label>
                 </fieldset>
                 <section class="pad-section"><h3>踏板测试</h3><div id="pad-buttons"></div></section>
@@ -417,8 +426,11 @@ export class ViewerUI {
     const distanceText = (value: number) => `${value.toFixed(2)} m`;
     readKnob('arcade-distance', distanceText, this.callbacks.arcadeDistance);
     this.syncKnob('arcade-distance', byId<HTMLInputElement>(this.root, 'arcade-distance').valueAsNumber, distanceText);
-    readKnob('arm-abduction', value => `${value}°`, value => this.callbacks.armTuning('abduction', value));
-    readKnob('wrist-tilt', value => `${value}°`, value => this.callbacks.armTuning('wristTilt', value));
+    byId(this.root, 'tune-1').onclick = () => this.callbacks.tuningPlayer(1);
+    byId(this.root, 'tune-2').onclick = () => this.callbacks.tuningPlayer(2);
+    readKnob('model-brightness', value => value + '%', value => this.callbacks.modelTuning('brightness', value));
+    readKnob('arm-abduction', value => `${value}°`, value => this.callbacks.modelTuning('abduction', value));
+    readKnob('wrist-tilt', value => `${value}°`, value => this.callbacks.modelTuning('wristTilt', value));
     const percent = (value: number) => `${Math.round(value * 100)}%`;
     readKnob('e5-center-scale', percent, this.callbacks.e5CenterScale);
     this.syncKnob('e5-center-scale', byId<HTMLInputElement>(this.root, 'e5-center-scale').valueAsNumber, percent);
@@ -511,7 +523,11 @@ export class ViewerUI {
     input.style.setProperty('--progress', `${(input.valueAsNumber - min) / (Number(input.max) - min) * 100}%`);
   }
 
-  setArmTuning(values: RelaxedArmTuning): void {
+  setModelTuning(owner: 1 | 2, values: ModelTuning, coop: boolean): void {
+    byId(this.root, 'tuning-player').hidden = !coop;
+    byId(this.root, 'tune-1').setAttribute('aria-pressed', String(owner === 1));
+    byId(this.root, 'tune-2').setAttribute('aria-pressed', String(owner === 2));
+    this.syncKnob('model-brightness', values.brightness, value => value + '%');
     this.syncKnob('arm-abduction', values.abduction, value => `${value}°`);
     this.syncKnob('wrist-tilt', values.wristTilt, value => `${value}°`);
   }
@@ -661,6 +677,9 @@ export class ViewerUI {
     }
     byId(this.root, 'coop-info').hidden = !chart.coop;
     byId(this.root, 'stage-mode').hidden = !!chart.coop;
+    for (const id of ['arm-abduction', 'wrist-tilt']) {
+      byId<HTMLInputElement>(this.root, id).disabled = preview === 'piu' && !chart.routine;
+    }
     this.footEditor.setChart(chart, preview);
   }
 

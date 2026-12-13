@@ -1,11 +1,13 @@
-import { Group, LoadingManager, Quaternion, SkinnedMesh, Vector3 } from 'three';
+import { Group, LoadingManager, Mesh, Quaternion, SkinnedMesh, Vector3 } from 'three';
 import type { Object3D } from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import { KinematicRig } from './KinematicRig';
 import type { Character, HandGripConfig, Limb, Sole } from './KinematicRig';
-import type { RelaxedArmTuning } from './avatars';
+import { attachBrightness } from './modelBrightness';
+import { defaultRelaxedArms } from './avatars';
+import type { ModelTuning } from './avatars';
 import type { BodyPose } from './MotionController';
 
 const LEG_LENGTH = 0.885;
@@ -79,9 +81,10 @@ function measureSoles(vrm: VRM, legs: readonly [Limb, Limb]): [Sole, Sole] {
 export class VrmCharacterAdapter implements Character {
   readonly object = new Group();
   private readonly rig: KinematicRig;
+  private readonly narrowShoulders: boolean;
   private readonly fingerSets: readonly [FingerSet, FingerSet];
 
-  private constructor(private readonly vrm: VRM, relaxedArms?: RelaxedArmTuning) {
+  private constructor(private readonly vrm: VRM, readonly tuning: ModelTuning = { ...defaultRelaxedArms, brightness: 100 }) {
     VRMUtils.rotateVRM0(vrm);
     this.object.rotation.y = Math.PI;
     this.object.add(vrm.scene);
@@ -95,13 +98,18 @@ export class VrmCharacterAdapter implements Character {
     if (!Number.isFinite(typicalLength) || typicalLength < 0.001) throw new Error('无法从 VRM 骨骼测量腿长。');
     this.object.scale.setScalar(LEG_LENGTH / typicalLength);
     this.object.updateMatrixWorld(true);
+    const materials = new Set(vrm.materials);
     vrm.scene.traverse(node => {
+      if (node instanceof Mesh) {
+        for (const mat of Array.isArray(node.material) ? node.material : [node.material]) materials.add(mat);
+      }
       if (node instanceof SkinnedMesh) {
         node.castShadow = true;
         node.receiveShadow = true;
         node.frustumCulled = false;
       }
     });
+    for (const mat of materials) attachBrightness(mat, tuning);
     const middleKnuckle = opt('leftMiddleProximal');
     const palmLength = middleKnuckle
       ? leftArm[2].getWorldPosition(new Vector3()).distanceTo(middleKnuckle.getWorldPosition(new Vector3()))
@@ -109,7 +117,11 @@ export class VrmCharacterAdapter implements Character {
     const leftHandRest = leftArm[2].getWorldQuaternion(new Quaternion());
     const rightHandRest = rightArm[2].getWorldQuaternion(new Quaternion());
     const pitchForward = new Quaternion().setFromAxisAngle(AXIS_X, 0.32);
+    // Compare in calibrated world units, after leg-length normalization.
+    this.narrowShoulders = leftArm[0].getWorldPosition(new Vector3())
+      .distanceTo(rightArm[0].getWorldPosition(new Vector3())) < 0.23;
     const handGrip: HandGripConfig = {
+      narrowShoulders: this.narrowShoulders,
       palmOffset: new Vector3(0, 0.022, -(palmLength * 0.62 - 0.015)),
       leftRailRest: pitchForward.clone().multiply(new Quaternion().setFromAxisAngle(AXIS_Y, Math.PI / 2)).multiply(leftHandRest),
       rightRailRest: pitchForward.clone().multiply(new Quaternion().setFromAxisAngle(AXIS_Y, -Math.PI / 2)).multiply(rightHandRest),
@@ -133,16 +145,16 @@ export class VrmCharacterAdapter implements Character {
         head: get('head'), leftLeg, rightLeg, leftArm, rightArm },
       measureSoles(vrm, [leftLeg, rightLeg]),
       handGrip,
-      relaxedArms,
+      tuning,
     );
     vrm.springBoneManager?.reset();
   }
 
-  static async fromFile(file: Blob, relaxedArms?: RelaxedArmTuning): Promise<VrmCharacterAdapter> {
-    return this.fromBuffer(await file.arrayBuffer(), relaxedArms);
+  static async fromFile(file: Blob, tuning?: ModelTuning): Promise<VrmCharacterAdapter> {
+    return this.fromBuffer(await file.arrayBuffer(), tuning);
   }
 
-  static async fromBuffer(data: ArrayBuffer, relaxedArms?: RelaxedArmTuning): Promise<VrmCharacterAdapter> {
+  static async fromBuffer(data: ArrayBuffer, tuning?: ModelTuning): Promise<VrmCharacterAdapter> {
     const manager = new LoadingManager();
     manager.setURLModifier(url => {
       if (/^(blob|data):/.test(url)) return url;
@@ -157,7 +169,7 @@ export class VrmCharacterAdapter implements Character {
       throw new Error('文件没有可用的 VRM 0.x / 1.0 人形扩展。');
     }
     try {
-      return new VrmCharacterAdapter(vrm, relaxedArms);
+      return new VrmCharacterAdapter(vrm, tuning);
     } catch (error) {
       VRMUtils.deepDispose(vrm.scene);
       throw error;
@@ -183,15 +195,18 @@ export class VrmCharacterAdapter implements Character {
         thumb[1]?.rotation.set(0.10, 0, sign * 0.42);
         thumb[2]?.rotation.set(0.05, 0, sign * 0.48);
       } else {
+        // Curl the narrow VRoid hands toward the palm, not out past the cuff.
+        const inward = this.narrowShoulders && this.vrm.meta.metaVersion === '0';
+        const curl = inward ? -sign : sign;
         fingers.forEach(([prox, inter, dist], idx) => {
           const extra = idx * 0.03;
-          prox?.rotation.set(0, 0, sign * (0.18 + extra));
-          inter?.rotation.set(0, 0, sign * (0.24 + extra));
-          dist?.rotation.set(0, 0, sign * (0.14 + extra));
+          prox?.rotation.set(0, 0, curl * (0.18 + extra));
+          inter?.rotation.set(0, 0, curl * (0.24 + extra));
+          dist?.rotation.set(0, 0, curl * (0.14 + extra));
         });
-        thumb[0]?.rotation.set(0.06, sign * 0.08, sign * 0.12);
-        thumb[1]?.rotation.set(0.04, 0, sign * 0.14);
-        thumb[2]?.rotation.set(0.02, 0, sign * 0.14);
+        thumb[0]?.rotation.set(0.06, curl * (inward ? 0.27 : 0.08), curl * 0.12);
+        thumb[1]?.rotation.set(0.04, 0, curl * 0.14);
+        thumb[2]?.rotation.set(0.02, 0, curl * 0.14);
       }
     }
   }

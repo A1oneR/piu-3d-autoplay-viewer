@@ -2,7 +2,7 @@ import { MathUtils, Object3D, Quaternion, Vector3 } from 'three';
 import type { BodyPose } from './MotionController';
 import type { Plane } from 'three';
 import { defaultRelaxedArms } from './avatars';
-import type { RelaxedArmTuning } from './avatars';
+import type { ModelTuning, RelaxedArmTuning } from './avatars';
 import { solveTwoBoneIK } from './TwoBoneIK';
 import type { ChainSolution } from './TwoBoneIK';
 
@@ -19,6 +19,7 @@ export interface RigBones {
 }
 
 export interface Character {
+  readonly tuning: ModelTuning;
   readonly object: Object3D;
   update(pose: BodyPose, delta: number): void;
   dispose?(): void;
@@ -31,6 +32,7 @@ export interface Sole {
 }
 
 export interface HandGripConfig {
+  narrowShoulders?: boolean;
   palmOffset: Vector3;
   leftRailRest: Quaternion;
   rightRailRest: Quaternion;
@@ -460,12 +462,15 @@ export class KinematicRig {
   private hangArm(chain: Chain, side: number, pose: BodyPose): void {
     const { chestYaw: yaw, armSwing: swing, armDrift: drift, armSway: sway } = pose;
     const length = chain.upperLength + chain.lowerLength;
-    const pitch = (side * swing + drift.z) / length;
-    const reach = length * (0.974 - Math.min(0.052, Math.max(0, -pitch) * 0.18));
+    const narrow = this.handGrip?.narrowShoulders;
+    const pitch = (side * swing + drift.z) / length * (narrow ? 0.75 : 1);
+    const shortening = Math.min(0.052, Math.max(0, -pitch) * (narrow ? 0.08 : 0.18));
+    const reach = length * ((narrow ? 0.985 : 0.974) - shortening);
     const { abduction, wristTilt } = this.relaxedArms;
     const angle = MathUtils.degToRad(abduction) + Math.max(0, side * sway) * 0.65;
-    const outward = reach * Math.sin(angle);
-    const drop = reach * Math.cos(angle);
+    // Clear the skirt with the wrist, keeping the elbow close to the body.
+    const outward = reach * Math.sin(angle) + (narrow ? 0.030 : 0);
+    const drop = Math.sqrt(Math.max(0, reach * reach - outward * outward));
     chain.bones[0].getWorldPosition(chain.root);
     this.armOffset.set(side * Math.max(outward * 0.68, outward + side * drift.x),
       -drop * Math.cos(pitch) + drift.y, -0.025 + drop * Math.sin(pitch)).applyAxisAngle(Y, yaw);
@@ -473,8 +478,8 @@ export class KinematicRig {
     const boundary = pose.armBoundary ?? pose.boundary;
     if (boundary) chain.target.addScaledVector(boundary.normal,
       Math.max(0, 0.15 - boundary.distanceToPoint(chain.target)));
-    chain.pole.set(side * (0.68 + (abduction - defaultRelaxedArms.abduction) * 0.045), 0, 1).applyAxisAngle(Y, yaw);
-    chain.solve(yaw, 'forearm', side * MathUtils.degToRad(wristTilt) + sway * 0.7, boundary);
+    chain.pole.set(side * ((narrow ? 0.29 : 0.68) + (abduction - defaultRelaxedArms.abduction) * 0.045), 0, 1).applyAxisAngle(Y, yaw);
+    chain.solve(yaw, 'forearm', side * MathUtils.degToRad(wristTilt - (narrow ? 11 : 0)) + sway * 0.7, boundary);
   }
 
   private placeFoot(chain: Chain, point: Vector3, sole: Sole, yaw: number): void {

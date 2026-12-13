@@ -4,8 +4,8 @@ import { CoopMotion } from './character/CoopMotion';
 import type { Character } from './character/KinematicRig';
 import { ProceduralCharacter } from './character/ProceduralCharacter';
 import type { VrmCharacterAdapter } from './character/VrmCharacterAdapter';
-import { builtinAvatars, defaultRelaxedArms, loadBuiltinAvatarData } from './character/avatars';
-import type { AvatarSelection, BuiltinAvatar, RelaxedArmTuning } from './character/avatars';
+import { builtinAvatars, loadBuiltinAvatarData } from './character/avatars';
+import type { AvatarSelection, BuiltinAvatar } from './character/avatars';
 import { demoChart } from './engine/demo';
 import { e5Footwork } from './engine/e5Footwork';
 import { parseChart } from './engine/parseChart';
@@ -21,6 +21,7 @@ import type { Mode, Preview } from './scene/layout';
 import { NoteHighway } from './ui/NoteHighway';
 import type { HighwaySettings } from './ui/NoteHighway';
 import { ViewerUI } from './ui/ViewerUI';
+import { localModelId, readModelTuning, saveModelTuning } from './storage/viewerStorage';
 import { contentHash, footworkKey, readCheckpoint, readFootwork, readLocalAvatar, readPlaybackMedia, readPreferences, readRecentImports,
   reuseFootworkKey, saveCheckpoint, saveFootwork, saveLocalAvatar, savePlaybackMedia, savePreferences } from './storage/viewerStorage';
 import type { PlaybackCheckpoint, PlaybackMedia, ViewerPreferences } from './storage/viewerStorage';
@@ -46,15 +47,18 @@ type PlaybackResume = { media: PlaybackMedia; checkpoint?: PlaybackCheckpoint; m
 
 const charts = { single: demoChart('single'), double: demoChart('double') };
 const preferences = readPreferences();
-const arms: Record<AvatarSelection, RelaxedArmTuning> = {
-  default: { ...defaultRelaxedArms }, vrm: { ...defaultRelaxedArms }, ...preferences.armTuning,
-};
+let tuningPlayer: 1 | 2 = 1;
+
+async function loadLocalModel(file: Blob, owner: 1 | 2): Promise<VrmCharacterAdapter> {
+  const [{ VrmCharacterAdapter }, bytes] = await Promise.all([import('./character/VrmCharacterAdapter'), file.arrayBuffer()]);
+  return VrmCharacterAdapter.fromBuffer(bytes, readModelTuning(owner, await localModelId(bytes)));
+}
 const savedLocalAvatar = readLocalAvatar();
 const imported: Partial<Record<Mode, ChartEntry>> = {};
 const player = new PlaybackEngine(charts.single);
 const motion = new MotionController(charts.single);
-const mannequin = new ProceduralCharacter(arms.default);
-const partnerMannequin = new ProceduralCharacter(arms.default);
+const mannequin = new ProceduralCharacter(readModelTuning(1, 'default'));
+const partnerMannequin = new ProceduralCharacter(readModelTuning(2, 'default'));
 partnerMannequin.setPlayer(1);
 let partner: Character = partnerMannequin;
 let partnerSelection: AvatarSelection = 'default';
@@ -199,9 +203,14 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     stage?.setDisplayDistance(distance);
     rememberPreferences({ arcadeDistance: distance });
   },
-  armTuning: (key, value) => {
-    arms[avatarSelection][key] = value;
-    if (avatarSelection in builtinAvatars) savePreferences(preferences);
+  tuningPlayer: owner => {
+    tuningPlayer = owner;
+    syncModelTuning();
+  },
+  modelTuning: (key, value) => {
+    const tuning = (tuningPlayer === 2 ? partner : character).tuning;
+    tuning[key] = value;
+    if (!saveModelTuning(tuning)) ui.message('调校已生效，但浏览器未能保存设置。', true);
   },
   e5CenterScale: value => rememberPreferences({ e5CenterScale: value }),
   showArcade: visible => stage?.setDisplayVisible(visible),
@@ -233,7 +242,11 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     ui.setPad(index, manualPads[index]);
   },
 }, { ...highwaySettings, lightChart: preferences.lightChart, quality: preferences.quality, stageStyle: preferences.stageStyle, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
-ui.setArmTuning(arms.default);
+function syncModelTuning(): void {
+  if (!duo) tuningPlayer = 1;
+  ui.setModelTuning(tuningPlayer, (tuningPlayer === 2 ? partner : character).tuning, !!duo);
+}
+syncModelTuning();
 const highway = new NoteHighway(ui.highway, charts.single, highwaySettings);
 highway.bindWheel();
 highway.bindQuickEdit(ui.quickEdit, (index, foot) => {
@@ -542,6 +555,7 @@ function updateEditor(): void {
   highway.setChart(focusPlayer ? { ...view, coop: false } : view, preview);
   focusWindows = focusPlayer ? new PlaybackEngine(view) : undefined;
   ui.setFootwork(view, preview, focusPlayer);
+  syncModelTuning();
 }
 
 function applyFootwork(chart: Chart): void {
@@ -685,14 +699,14 @@ async function changePartner(selection: AvatarSelection, file?: File): Promise<v
       if (selection === 'vrm') {
         const blob = file ?? partnerFile ?? (await savedPartner)?.blob;
         if (!blob) throw new Error('找不到浏览器中保存的 VRM，请重新导入。');
-        loaded = await VrmCharacterAdapter.fromFile(blob, arms.vrm);
+        loaded = await loadLocalModel(blob, 2);
         if (file && request === partnerRequest) {
           retained = await saveLocalAvatar(file, 2);
           partnerFile = file;
           partnerName = file.name;
         }
       } else {
-        loaded = await VrmCharacterAdapter.fromBuffer(await loadBuiltinAvatarData(selection), arms[selection]);
+        loaded = await VrmCharacterAdapter.fromBuffer(await loadBuiltinAvatarData(selection), readModelTuning(2, selection, preferences.armTuning[selection]));
       }
     }
     if (request !== partnerRequest) {
@@ -707,6 +721,7 @@ async function changePartner(selection: AvatarSelection, file?: File): Promise<v
     partnerSelection = selection;
     if (duo) stage?.scene.add(partner.object);
     ui.setPartner(selection, partnerName);
+    syncModelTuning();
     rememberPreferences({ partnerAvatar: retained ? selection : 'default' });
     if (!retained) ui.message('浏览器未能保存该 VRM，刷新后需重新导入。', true);
   } catch (error) {
@@ -723,7 +738,7 @@ function selectCharacter(next: Character, selection: AvatarSelection): void {
   avatarSelection = selection;
   stage?.scene.add(character.object);
   ui.setVrm(avatarSelection, fileVrm);
-  ui.setArmTuning(arms[selection]);
+  syncModelTuning();
   if (selection !== 'vrm' || localAvatarStored) rememberPreferences({ avatar: selection });
 }
 
@@ -743,8 +758,7 @@ async function changeAvatar(selection: AvatarSelection): Promise<void> {
       const saved = await savedLocalAvatar;
       if (request !== loads.vrm) return;
       if (!saved) throw new Error('找不到浏览器中保存的 VRM，请重新导入。');
-      const { VrmCharacterAdapter } = await import('./character/VrmCharacterAdapter');
-      const loaded = await VrmCharacterAdapter.fromFile(saved.blob, arms.vrm);
+      const loaded = await loadLocalModel(saved.blob, 1);
       if (request !== loads.vrm) {
         loaded.dispose();
         return;
@@ -774,7 +788,7 @@ async function changeAvatar(selection: AvatarSelection): Promise<void> {
       import('./character/VrmCharacterAdapter'), loadBuiltinAvatarData(selection),
     ]);
     if (request !== loads.vrm) return;
-    const loaded = await VrmCharacterAdapter.fromBuffer(data, arms[selection]);
+    const loaded = await VrmCharacterAdapter.fromBuffer(data, readModelTuning(1, selection, preferences.armTuning[selection]));
     if (request !== loads.vrm) {
       loaded.dispose();
       return;
@@ -1020,8 +1034,7 @@ async function loadFiles(files: File[], resume?: PlaybackResume): Promise<void> 
   };
   const loadVrm = async (file: File) => {
     try {
-      const { VrmCharacterAdapter } = await import('./character/VrmCharacterAdapter');
-      const loaded = await VrmCharacterAdapter.fromFile(file, arms.vrm);
+      const loaded = await loadLocalModel(file, 1);
       if (vrmRequest !== loads.vrm || supersededChart()) {
         loaded.dispose();
         return;

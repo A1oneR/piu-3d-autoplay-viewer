@@ -1,5 +1,6 @@
 import './style.css';
 import { MotionController } from './character/MotionController';
+import { CoopMotion } from './character/CoopMotion';
 import type { Character } from './character/KinematicRig';
 import { ProceduralCharacter } from './character/ProceduralCharacter';
 import type { VrmCharacterAdapter } from './character/VrmCharacterAdapter';
@@ -11,7 +12,7 @@ import { parseChart } from './engine/parseChart';
 import { convertSsc, readSm, readSsc } from './engine/parseSsc';
 import type { SscFile } from './engine/parseSsc';
 import { PlaybackEngine } from './engine/PlaybackEngine';
-import { hasInferredFoot } from './engine/chart';
+import { hasInferredFoot, routineFeet, compareNotes } from './engine/chart';
 import type { Chart, Foot } from './engine/chart';
 import type { FootEdit } from './engine/footworkEdits';
 import type { LimbRequest, LimbResponse } from './engine/limbWorker';
@@ -53,6 +54,17 @@ const imported: Partial<Record<Mode, ChartEntry>> = {};
 const player = new PlaybackEngine(charts.single);
 const motion = new MotionController(charts.single);
 const mannequin = new ProceduralCharacter(arms.default);
+const partnerMannequin = new ProceduralCharacter(arms.default);
+partnerMannequin.setPlayer(1);
+let partner: Character = partnerMannequin;
+let partnerSelection: AvatarSelection = 'default';
+let partnerModel: VrmCharacterAdapter | undefined;
+let partnerFile: File | Blob | undefined;
+let partnerName: string | undefined;
+let partnerRequest = 0;
+let partnerStarted = false;
+const savedPartner = readLocalAvatar(2);
+let duo: CoopMotion | undefined;
 let avatar: VrmCharacterAdapter | undefined;
 let character: Character = mannequin;
 let avatarSelection: AvatarSelection = 'default';
@@ -76,6 +88,12 @@ let checkpointTime = 0;
 const noChartFiles: File[] = [];
 let preview: Preview = preferences.preview ?? 'piu';
 let visualChart = charts.single;
+let screenChart = visualChart;
+let focusPlayer = 0;
+let editIndices: number[] | undefined;
+let focusWindows: PlaybackEngine | undefined;
+const focusActive = Array<boolean>(10).fill(false);
+const unisonScores = new WeakMap<Chart, Chart>();
 const footEdits = new Map<string, Map<number, Foot | null>>();
 const chartIds = new WeakMap<Chart, number>();
 let nextChartId = 0;
@@ -88,6 +106,14 @@ const loads = { chart: 0, audio: 0, vrm: 0 };
 const highwaySettings: HighwaySettings = {
   palette: 'keys', scrollMode: preferences.scrollMode, scrollRate: preferences.scrollRate, arcadeScrollRate: preferences.arcadeScrollRate, arcadeLayouts: preferences.arcadeLayouts,
 };
+// Let damping and spring bones settle briefly, then leave the last frame
+// on screen. Async chart and avatar changes also wake a paused preview.
+let animateUntil = 0;
+let nextPaint = 0;
+function wakePreview(): void {
+  animateUntil = performance.now() + 650;
+  nextPaint = 0;
+}
 let appliedCenterScale = preferences.e5CenterScale;
 
 function rememberPreferences(changes: Partial<ViewerPreferences>): void {
@@ -137,6 +163,10 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     checkpointPlayback();
   },
   mode: switchMode,
+  coop: coop => {
+    rememberPreferences({ coop });
+    applyFootwork(visualChart);
+  },
   preview: style => {
     preview = style;
     rememberPreferences({ preview: style, manualPreview: true });
@@ -160,6 +190,7 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     rememberPreferences({ arcadeLayouts: layouts });
   },
   lightChart: lightChart => rememberPreferences({ lightChart }),
+  quality: quality => rememberPreferences({ quality }),
   stageStyle: stageStyle => {
     stage?.setStyle(stageStyle);
     rememberPreferences({ stageStyle });
@@ -175,6 +206,11 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
   e5CenterScale: value => rememberPreferences({ e5CenterScale: value }),
   showArcade: visible => stage?.setDisplayVisible(visible),
   difficulty: switchSscDifficulty,
+  focusPlayer: value => {
+    focusPlayer = value;
+    updateEditor();
+  },
+  partner: (selection, file) => { void changePartner(selection, file); },
   character: selection => { void changeAvatar(selection); },
   demo: () => {
     ++loads.chart;
@@ -196,17 +232,25 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     manualPads[index] = !manualPads[index];
     ui.setPad(index, manualPads[index]);
   },
-}, { ...highwaySettings, lightChart: preferences.lightChart, stageStyle: preferences.stageStyle, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
+}, { ...highwaySettings, lightChart: preferences.lightChart, quality: preferences.quality, stageStyle: preferences.stageStyle, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
 ui.setArmTuning(arms.default);
 const highway = new NoteHighway(ui.highway, charts.single, highwaySettings);
 highway.bindWheel();
-highway.bindQuickEdit(ui.quickEdit, (index, foot) => editFootwork([{ index, foot }]));
+highway.bindQuickEdit(ui.quickEdit, (index, foot) => {
+  editFootwork([{ index, foot }]);
+});
 const multiView = document.getElementById('multi-view')!;
 const footHighway = new NoteHighway(multiView.querySelector<HTMLCanvasElement>('#multi-feet')!,
   charts.single, highwaySettings, undefined, 'feet');
 
 try {
   stage = new Stage(ui.stage, highwaySettings);
+  const gpu = document.getElementById('gpu-info')!;
+  const name = stage.gpuName();
+  if (name) {
+    gpu.textContent = 'GPU · ' + name;
+    gpu.hidden = false;
+  }
   stage.setStyle(preferences.stageStyle);
   stage.setDisplayDistance(preferences.arcadeDistance);
   stage.setE5CenterScale(appliedCenterScale);
@@ -221,6 +265,13 @@ applyChart({ chart: charts.single });
 const restoringPlayback = restorePlayback();
 window.addEventListener('pagehide', () => checkpointPlayback());
 document.addEventListener('visibilitychange', () => { if (document.hidden) checkpointPlayback(); });
+void savedPartner.then(saved => {
+  if (saved && !partnerFile) {
+    partnerFile = saved.blob;
+    partnerName = saved.name;
+    ui.setPartner(partnerSelection, partnerName);
+  }
+});
 void savedLocalAvatar.then(saved => {
   if (saved && !fileVrm) {
     fileVrm = saved.name;
@@ -229,44 +280,78 @@ void savedLocalAvatar.then(saved => {
 });
 if (preferences.avatar !== 'default') void changeAvatar(preferences.avatar);
 let lastFrame = performance.now();
+let lastPlaying = false;
+let lastTime = NaN;
+for (const event of ['input', 'change', 'click', 'keydown', 'pointerdown', 'wheel', 'visibilitychange', 'webglcontextrestored']) {
+  document.addEventListener(event, wakePreview, { capture: true, passive: true });
+}
+const resize = new ResizeObserver(wakePreview);
+resize.observe(ui.stage);
+resize.observe(ui.highway);
+window.addEventListener('resize', wakePreview);
+wakePreview();
 
 function seek(time: number): void {
   player.seek(time);
   motion.reset();
+  duo?.reset();
   checkpointPlayback();
 }
 
 function frame(now: number): void {
+  requestAnimationFrame(frame);
+  if (document.hidden) return;
+  if (lastPlaying !== player.playing || (!player.playing && player.time !== lastTime)) wakePreview();
+  if (!player.playing && now > animateUntil && !stage?.cameraMoving) return;
+  if (now < nextPaint - 0.75) return;
+  const interval = preferences.quality === 'high' ? 0 : 1000 / (preferences.quality === 'eco' ? 30 : 60);
+  nextPaint = Math.max(nextPaint + interval, now + interval * 0.5);
+  lastPlaying = player.playing;
   const delta = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
   lastFrame = now;
   if (appliedCenterScale !== preferences.e5CenterScale) {
     appliedCenterScale = preferences.e5CenterScale;
     motion.setE5CenterScale(appliedCenterScale);
+    duo?.setE5CenterScale(appliedCenterScale);
     stage?.setE5CenterScale(appliedCenterScale);
   }
   const wheelTime = highway.consumeWheel(player);
   if (wheelTime !== undefined) seek(wheelTime);
   const wasPlaying = player.playing;
   const { time, looped } = player.tick();
+  lastTime = time;
   if (wasPlaying && (!player.playing || now - checkpointTime >= 750)) checkpointPlayback();
   const combo = player.comboAt(time);
-  if (looped) motion.reset();
+  if (looped) {
+    motion.reset();
+    duo?.reset();
+  }
   const lanes = player.chart.mode === 'single' ? 5 : 10;
   for (let i = 0; i < lanes; i++) {
     active[i] = manualPads[i] || player.isPadActive(i, time);
     stage?.setPadActive(i, active[i]);
+    if (duo && lanes === 5) {
+      active[i + 5] = active[i];
+      stage?.setPadActive(i + 5, active[i]);
+    }
   }
 
   if (stage) {
     // Keep turns and knee avoidance in step with the chart during slow motion.
     const poseDelta = wasPlaying ? delta * player.rate : delta;
-    character.update(motion.sample(time, poseDelta), poseDelta);
-    stage.render(time, active, combo, now);
+    if (duo) {
+      const [first, second] = duo.sample(time, poseDelta, motion.tuning);
+      character.update(first, poseDelta);
+      partner.update(second, poseDelta);
+    } else character.update(motion.sample(time, poseDelta), poseDelta);
+    stage.render(time, active, combo, now, preferences.quality);
   }
-  if (multiView.hidden) highway.render(time, active);
+  if (multiView.hidden) {
+    if (focusWindows) for (let i = 0; i < 10; i++) focusActive[i] = focusWindows.isPadActive(i, time);
+    highway.render(time, focusWindows ? focusActive : active);
+  }
   else footHighway.render(time, active);
   ui.render(time, player.startTime, player.duration, combo, player.playing, player.loop);
-  requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
@@ -275,7 +360,10 @@ async function play(): Promise<void> {
   starting = true;
   try {
     if (isDemoAudioActive() && !demoAudioCleared && !player.hasAudio) await syncDemoAudio();
-    if (player.time >= player.duration) motion.reset();
+    if (player.time >= player.duration) {
+      motion.reset();
+      duo?.reset();
+    }
     await player.play();
     checkpointPlayback();
   } catch (error) {
@@ -352,7 +440,6 @@ async function openRecent(id: string, mode?: Mode): Promise<void> {
 
 function showPreview(chart: Chart, current?: Chart): void {
   refreshFootwork(chart, current);
-  stage?.setMode(chart.mode, preview);
   manualPads.fill(false);
   ui.setChart(chart, chart === charts[chart.mode], preview);
 }
@@ -373,6 +460,15 @@ function refreshFootwork(chart: Chart, current?: Chart): void {
     if (foot === undefined) return note;
     return foot === null ? { ...note, footLocked: false } : { ...note, foot, footLocked: true };
   }) } : chart;
+  if (chart.routine) {
+    // Preserve all other steps when editing. Only an explicit Auto clears an imported lock.
+    const notes = routineFeet(edited.notes.map((note, i) => ({
+      ...note, foot: edits.get(i) === null ? undefined : note.foot,
+    })));
+    applyFootwork({ ...edited, notes });
+    ui.setFootworkSource('existing');
+    return;
+  }
   const needsModel = chart.notes.some((note, index) => !edited.notes[index].footLocked
     && (hasInferredFoot(note) || (note.footLocked && edits.get(index) === null)));
   if (!needsModel) {
@@ -399,13 +495,77 @@ function refreshFootwork(chart: Chart, current?: Chart): void {
   }
 }
 
+// The mirrored Single score has its own edit key. Keep simultaneous pairs
+// contiguous by player, even when both dancers are on the same beat.
+function unisonChart(chart: Chart): Chart {
+  return { ...chart, mode: 'double', sourceVariant: 'unison:' + (chart.sourceVariant ?? ''),
+    notes: chart.notes.flatMap(n => [{ ...n, player: 1 as const },
+      { ...n, player: 2 as const, pad: n.pad + 5 }]).sort(compareNotes) };
+}
+
+function unisonSource(): Chart {
+  const original = player.chart;
+  let source = unisonScores.get(original);
+  if (!source) unisonScores.set(original, source = unisonChart(original));
+  return source;
+}
+
+function presentation(chart: Chart): Chart {
+  if (!chart.coop || chart.routine) return chart;
+  if (chart.mode === 'double') return { ...chart, notes: chart.notes.map(n => ({ ...n, player: n.pad < 5 ? 1 : 2 })) };
+  const paired = unisonChart(chart);
+  const edits = chartFootEdits(unisonSource());
+  if (!edits.size) return paired;
+  paired.notes = routineFeet(paired.notes.map((note, index) => {
+    const foot = edits.get(index);
+    return foot === undefined ? note : { ...note, foot: foot ?? undefined, footLocked: !!foot };
+  }));
+  return paired;
+}
+
+function updateEditor(): void {
+  wakePreview();
+  if (!screenChart.coop) focusPlayer = 0;
+  let view = screenChart;
+  editIndices = undefined;
+  if (focusPlayer) {
+    const indices: number[] = [];
+    const notes = screenChart.notes.filter((note, index) => {
+      if (note.player !== focusPlayer) return false;
+      indices.push(index);
+      return true;
+    });
+    editIndices = indices;
+    view = { ...screenChart, notes };
+  }
+  highway.focusPlayer = !!focusPlayer;
+  highway.setChart(focusPlayer ? { ...view, coop: false } : view, preview);
+  focusWindows = focusPlayer ? new PlaybackEngine(view) : undefined;
+  ui.setFootwork(view, preview, focusPlayer);
+}
+
 function applyFootwork(chart: Chart): void {
-  visualChart = chart;
-  motion.setChart(visualChart, preview);
-  highway.setChart(visualChart, preview);
-  footHighway.setChart(visualChart, preview);
-  stage?.setDisplayChart(visualChart, preview);
-  ui.setFootwork(visualChart, preview);
+  const coop = !!chart.routine || preferences.coop;
+  visualChart = { ...chart, coop };
+  screenChart = presentation(visualChart);
+  stage?.setMode(coop ? 'double' : chart.mode, preview, coop);
+  mannequin.setPlayer(coop ? 0 : undefined);
+  if (coop) {
+    if (!partnerStarted) {
+      partnerStarted = true;
+      if (preferences.partnerAvatar !== 'default') void changePartner(preferences.partnerAvatar);
+    }
+    if (!partner.object.parent) stage?.scene.add(partner.object);
+    duo = new CoopMotion(screenChart, preview);
+    duo.setE5CenterScale(appliedCenterScale);
+  } else {
+    duo = undefined;
+    partner.object.removeFromParent();
+    motion.setChart(visualChart, preview);
+  }
+  updateEditor();
+  footHighway.setChart(screenChart, preview);
+  stage?.setDisplayChart(screenChart, preview);
 }
 
 function createLimbWorker(): Worker {
@@ -432,7 +592,9 @@ function finishFootwork(result: LimbResponse): void {
 }
 
 function editFootwork(changes: readonly FootEdit[]): void {
-  const chart = player.chart;
+  const unison = duo && visualChart.mode === 'single';
+  const chart = unison ? unisonSource() : player.chart;
+  if (editIndices) changes = changes.map(({ index, foot }) => ({ index: editIndices![index], foot }));
   if (!changes.length || changes.some(({ index }) => !chart.notes[index])) return;
   const edits = chartFootEdits(chart);
   for (const { index, foot } of changes) {
@@ -440,12 +602,13 @@ function editFootwork(changes: readonly FootEdit[]): void {
     else edits.set(index, foot);
   }
   const saved = saveFootwork(footworkKey(chart), edits);
-  refreshFootwork(chart, changes.every(({ foot }) => foot !== null) ? visualChart : undefined);
+  if (unison) applyFootwork(visualChart);
+  else refreshFootwork(chart, changes.every(({ foot }) => foot !== null) ? visualChart : undefined);
   if (!saved) ui.message('脚法已修改，但浏览器未能自动保存。', true);
 }
 
 function exportFootwork(): void {
-  const { title, difficulty, bpm, timing, mode, notes } = visualChart;
+  const { title, difficulty, bpm, timing, mode, notes } = screenChart;
   const exported = { title, difficulty, bpm, timing, mode, preview, notes: notes.map(note => ({ ...note, footLocked: true })) };
   const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2) + '\n'], { type: 'application/json' }));
   const link = document.createElement('a');
@@ -511,7 +674,50 @@ function switchSscDifficulty(index: number): void {
   ui.message([`已切换到 ${difficulty.level}`, ...restored, ...result.warnings].join(' · '));
 }
 
+// VRM skeletons and spring bones must never be shared by two dancers.
+async function changePartner(selection: AvatarSelection, file?: File): Promise<void> {
+  const request = ++partnerRequest;
+  try {
+    let loaded: VrmCharacterAdapter | undefined;
+    let retained = true;
+    if (selection !== 'default') {
+      const { VrmCharacterAdapter } = await import('./character/VrmCharacterAdapter');
+      if (selection === 'vrm') {
+        const blob = file ?? partnerFile ?? (await savedPartner)?.blob;
+        if (!blob) throw new Error('找不到浏览器中保存的 VRM，请重新导入。');
+        loaded = await VrmCharacterAdapter.fromFile(blob, arms.vrm);
+        if (file && request === partnerRequest) {
+          retained = await saveLocalAvatar(file, 2);
+          partnerFile = file;
+          partnerName = file.name;
+        }
+      } else {
+        loaded = await VrmCharacterAdapter.fromBuffer(await loadBuiltinAvatarData(selection), arms[selection]);
+      }
+    }
+    if (request !== partnerRequest) {
+      loaded?.dispose();
+      return;
+    }
+    wakePreview();
+    partner.object.removeFromParent();
+    partnerModel?.dispose();
+    partnerModel = loaded;
+    partner = loaded ?? partnerMannequin;
+    partnerSelection = selection;
+    if (duo) stage?.scene.add(partner.object);
+    ui.setPartner(selection, partnerName);
+    rememberPreferences({ partnerAvatar: retained ? selection : 'default' });
+    if (!retained) ui.message('浏览器未能保存该 VRM，刷新后需重新导入。', true);
+  } catch (error) {
+    if (request !== partnerRequest) return;
+    ui.setPartner(partnerSelection, partnerName);
+    ui.message('2P · ' + (error instanceof Error ? error.message : String(error)), true);
+  }
+}
+
 function selectCharacter(next: Character, selection: AvatarSelection): void {
+  wakePreview();
   character.object.removeFromParent();
   character = next;
   avatarSelection = selection;
@@ -635,6 +841,7 @@ function assignAudio(file?: File, buffer?: AudioBuffer): void {
   if (file) ++demoAudioToken;
   currentAudio = file;
   player.setAudio(buffer);
+  wakePreview();
   ui.setAudio(file?.name);
 }
 
@@ -842,6 +1049,7 @@ async function loadFiles(files: File[], resume?: PlaybackResume): Promise<void> 
     if (checkpoint) {
       player.restore(checkpoint.snapshot);
       motion.reset();
+      duo?.reset();
       ui.setRate(player.rate);
     }
     if (!await rememberPlayback(true)) warnings.push('浏览器未能保存这次播放会话。');

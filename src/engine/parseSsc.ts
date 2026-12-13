@@ -1,5 +1,5 @@
 import type { TimingPoint } from './timing';
-import { assignFeet } from './chart';
+import { assignFeet, routineFeet } from './chart';
 import type { Chart, UnassignedNote } from './chart';
 import type { Mode } from '../scene/layout';
 
@@ -7,6 +7,7 @@ type Tags = Record<string, string | undefined>;
 type BeatRange = [start: number, end: number];
 
 export interface SscDifficulty {
+  routine?: boolean;
   mode: Mode;
   level: string;
   name: string;
@@ -67,11 +68,11 @@ export function readSsc(source: string, filename: string): SscFile {
   const difficulties: SscDifficulty[] = [];
   for (const block of blocks) {
     const style = block.STEPSTYPE?.toLowerCase();
-    if (style !== 'pump-single' && style !== 'pump-double') continue;
+    if (style !== 'pump-single' && style !== 'pump-double' && style !== 'pump-routine') continue;
     const mode = style === 'pump-single' ? 'single' : 'double';
     const level = block.METER ? (mode === 'single' ? 'S' : 'D') + block.METER : (mode === 'single' ? 'Single' : 'Double');
     const name = [...new Set([block.CHARTNAME, block.DESCRIPTION, block.DIFFICULTY].filter(Boolean))].join(' · ');
-    difficulties.push({ mode, level, name, tags: block });
+    difficulties.push({ mode, level, name, tags: block, routine: style === 'pump-routine' });
   }
   if (!difficulties.length) throw new Error('SSC 文件里没有可用的 Single（5 键）或 Double（10 键）谱面。');
   return { title: songTitle(song, filename), format: 'SSC', tags: song, difficulties };
@@ -96,8 +97,9 @@ export function readSm(source: string, filename: string): SscFile {
       continue;
     }
     const native = /^(single|hard|double)\d*$/i.test(type);
-    if (!native && type !== 'pump-single' && type !== 'pump-double') continue;
-    const mode = type.startsWith('double') || type === 'pump-double' ? 'double' : 'single';
+    const routine = type === 'pump-routine';
+    if (!native && type !== 'pump-single' && type !== 'pump-double' && !routine) continue;
+    const mode = type.startsWith('double') || type === 'pump-double' || routine ? 'double' : 'single';
     // Consume the headers only, leaving colons in note modifiers and escaped titles intact.
     const fields: string[] = [];
     let start = 0;
@@ -114,7 +116,7 @@ export function readSm(source: string, filename: string): SscFile {
       ?? (/^\d+$/.test(fields[3]) ? String(Number(fields[3]) + 1) : '')) : fields[3];
     const level = meter ? (mode === 'single' ? 'S' : 'D') + meter : (mode === 'single' ? 'Single' : 'Double');
     const name = native ? type : [...new Set([fields[1], fields[2]].filter(Boolean))].join(' · ');
-    difficulties.push({ mode, level, name, tags: { NOTES: body.slice(start) }, e5: native });
+    difficulties.push({ mode, level, name, tags: { NOTES: body.slice(start) }, e5: native, routine });
     hasE5 ||= native;
   }
   if (!difficulties.length) {
@@ -256,6 +258,18 @@ export function chartTiming(tags: Tags, format: string, rows = new Map<number, s
 }
 
 export function convertSsc(file: SscFile, difficulty: SscDifficulty, restoreRows = true): { chart: Chart; warnings: string[] } {
+  if (difficulty.routine) {
+    // Each player starts from beat zero with independent subdivisions and hold tails.
+    const parts = (difficulty.tags.NOTES ?? '').replace(/\/\/[^\r\n]*/g, '').split('&');
+    if (parts.length !== 2 || parts.some(p => !p.trim())) throw new Error('pump-routine 需要用 & 分隔两位玩家的十键谱面。');
+    const tracks = parts.map(NOTES => convertSsc(file, {
+      ...difficulty, routine: false, tags: { ...difficulty.tags, NOTES },
+    }, restoreRows));
+    const notes = routineFeet(tracks.flatMap(({ chart }, i) => chart.notes.map(note => ({
+      ...note, player: i === 0 ? 1 as const : 2 as const, foot: undefined,
+    }))));
+    return { chart: { ...tracks[0].chart, routine: true, notes }, warnings: tracks.flatMap(t => t.warnings) };
+  }
   const tags = { ...(difficulty.songTags ?? file.tags), ...difficulty.tags };
   const format = difficulty.e5 ? 'E舞原谱' : file.format === 'SSC' ? 'SSC' : 'SM';
   const { rows, ignored } = readRows(difficulty.tags.NOTES ?? '', difficulty.mode === 'single' ? 5 : 10, difficulty.e5);

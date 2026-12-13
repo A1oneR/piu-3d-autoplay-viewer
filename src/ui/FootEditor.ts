@@ -63,7 +63,7 @@ export class FootEditor {
     if (this.dialog.open) this.draw();
   }
 
-  private follow(): void {
+  follow(): void {
     if (!this.chart) return;
     const index = Math.max(0, upperBound(this.chart.notes, this.time() + 0.001, note => note.time) - 1);
     this.page = Math.max(0, upperBound(this.pages, index, page => page[0].start) - 1);
@@ -91,6 +91,7 @@ export class FootEditor {
       for (let index = beat.start; index < beat.end; index++) rows.push(this.noteRow(chart.notes[index], index, chart.mode));
       for (const [i, a] of beat.keys.entries()) {
         for (const b of beat.keys.slice(i + 1)) {
+          if (chart.coop && !chart.routine && (a < 5) !== (b < 5)) continue;
           const pair = bracketPair([a, b], this.preview);
           if (pair || beat.keys.length === 2) rows.push(this.pairRow(chart, beat, pair ?? [a, b], Boolean(pair)));
         }
@@ -113,7 +114,7 @@ export class FootEditor {
     timestamp.setAttribute('aria-label', `${t("定位到")} ${this.format(note.time)}`);
     timestamp.addEventListener('click', () => this.seek(note.time));
     const pad = document.createElement('span');
-    const label = padName(note.pad, mode);
+    const label = note.player ? `${note.player}P · ${note.pad + 1} ${t(names[note.pad % 5])}` : padName(note.pad, mode);
     pad.textContent = note.type === 'hold' ? `${label} · ${t("长按")}` : label;
     if (note.type === 'hold') pad.title = `${t("结束于")} ${this.format(note.endTime)}`;
     const buttons = (['L', 'R', null] as const).map(foot => {
@@ -138,7 +139,8 @@ export class FootEditor {
   private pairRow(chart: Chart, beat: EditBeat, pair: [number, number], canSeal: boolean): HTMLElement {
     const row = document.createElement('div');
     row.className = 'foot-pair';
-    const name = pair.map(pad => padName(pad, chart.mode)).join(' ＋ ');
+    const owner = chart.notes[beat.start].player;
+    const name = pair.map(pad => owner ? `${owner}P · ${pad + 1}` : padName(pad, chart.mode)).join(' ＋ ');
     row.setAttribute('role', 'group');
     row.setAttribute('aria-label', `${this.format(chart.notes[beat.start].time)} ${name}`);
     const label = document.createElement('div');

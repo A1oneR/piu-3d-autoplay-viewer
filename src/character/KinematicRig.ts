@@ -1,5 +1,6 @@
 import { MathUtils, Object3D, Quaternion, Vector3 } from 'three';
 import type { BodyPose } from './MotionController';
+import type { Plane } from 'three';
 import { defaultRelaxedArms } from './avatars';
 import type { RelaxedArmTuning } from './avatars';
 import { solveTwoBoneIK } from './TwoBoneIK';
@@ -53,6 +54,7 @@ const segmentB = new Vector3();
 const segmentDelta = new Vector3();
 const avoidanceAngles = [0, -0.3, 0.3, -0.6, 0.6, -0.9, 0.9] as const;
 const legClearance = 0.15;
+const jointCenter = new Vector3(), radial = new Vector3(), outward = new Vector3();
 
 function segmentDistance(a: Vector3, b: Vector3, c: Vector3, d: Vector3): number {
   segmentA.subVectors(b, a);
@@ -160,9 +162,44 @@ class Chain {
     if (Math.min(this.upperLength, this.lowerLength) < 0.01) throw new Error('模型存在长度无效的手臂或腿骨。');
   }
 
-  solve(yaw: number, endOrientation?: Quaternion | 'forearm', outwardRoll = 0): void {
+  // Rotate the joint along its IK circle instead of pushing the ankle or
+  // wrist off target. A Routine's separating plane rotates during a pass.
+  clearSeam(boundary: Plane, routine = false): void {
+    const { joint, end } = this.result;
+    const margin = routine ? 0.21 : this.leg ? 0.105 : 0.095;
+    if (boundary.distanceToPoint(joint) >= margin) return;
+    direction.subVectors(end, this.root).normalize();
+    radial.subVectors(joint, this.root);
+    jointCenter.copy(this.root).addScaledVector(direction, radial.dot(direction));
+    radial.subVectors(joint, jointCenter);
+    const radius = radial.length();
+    outward.copy(boundary.normal).addScaledVector(direction, -boundary.normal.dot(direction));
+    const projection = outward.length();
+    if (projection < 1e-6 || radius < 1e-6) return;
+    outward.divideScalar(projection);
+    const along = MathUtils.clamp((margin - boundary.distanceToPoint(jointCenter)) / projection, -radius, radius);
+    if (routine) {
+      // Work in the IK circle. Fade the angular correction through the
+      // antipodal case instead of snapping between its two tangent solutions.
+      const angle = Math.acos(MathUtils.clamp(radial.dot(outward) / radius, -1, 1));
+      const limit = Math.acos(MathUtils.clamp(along / radius, -1, 1));
+      const turn = Math.min(angle - limit, 0.52, (Math.PI - angle) * 0.85);
+      outward.addScaledVector(radial, -outward.dot(radial) / (radius * radius));
+      if (outward.lengthSq() < 1e-10) return;
+      joint.copy(jointCenter).addScaledVector(radial, Math.cos(turn))
+        .addScaledVector(outward.normalize(), radius * Math.sin(turn));
+      return;
+    }
+    radial.addScaledVector(outward, -radial.dot(outward));
+    if (radial.lengthSq() < 1e-10) radial.crossVectors(direction, outward);
+    joint.copy(jointCenter).addScaledVector(outward, along)
+      .addScaledVector(radial.normalize(), Math.sqrt(Math.max(0, radius * radius - along * along)));
+  }
+
+  solve(yaw: number, endOrientation?: Quaternion | 'forearm', outwardRoll = 0, boundary?: Plane): void {
     this.bones[0].getWorldPosition(this.root);
     solveTwoBoneIK(this.root, this.target, this.upperLength, this.lowerLength, this.pole, this.result);
+    if (boundary) this.clearSeam(boundary);
     this.apply(yaw, endOrientation, outwardRoll);
   }
 
@@ -254,7 +291,15 @@ export class KinematicRig {
     this.placeFoot(this.ll, pose.leftFoot, this.sole[0], leftYaw);
     this.placeFoot(this.rl, pose.rightFoot, this.sole[1], rightYaw);
     this.hipPosition.copy(pose.hip);
-    this.hipPosition.y += this.standingOffset * pose.resting;
+    // A high hips origin also needs compensation during play. Keep some
+    // reserve for landings and let the reach limits below handle wide steps.
+    const activeOffset = Math.min(0.065, this.standingOffset * 0.75);
+    this.hipPosition.y += MathUtils.lerp(activeOffset, this.standingOffset, pose.resting);
+    if (pose.armBoundary) {
+      // Keep the supporting leg tall when a co-op stride brings the other foot
+      // under the pelvis. The reach ceiling below still protects planted feet.
+      this.hipPosition.y += (0.055 + this.standingOffset - activeOffset) * (1 - pose.resting);
+    }
     const { hips, spine, head } = this.bones;
     hips.parent!.worldToLocal(hips.position.copy(this.hipPosition));
     rotateRest(hips, this.hipsRest, pose.yaw);
@@ -326,19 +371,22 @@ export class KinematicRig {
     this.kneeOffset.set(pose.kneeSpread * 0.58, 0, 0).applyAxisAngle(Y, kneeYaw);
     this.ll.pole.sub(this.kneeOffset);
     this.rl.pole.add(this.kneeOffset);
-    this.solveLegs(leftYaw, rightYaw, kneeYaw, delta, Boolean(pose.snap));
+    this.solveLegs(leftYaw, rightYaw, kneeYaw, delta, Boolean(pose.snap), pose.boundary, !!pose.armBoundary);
     if (pose.hasRail) {
       this.la.pole.set(-0.75, -0.72, 0.12);
       this.ra.pole.set(0.75, -0.72, 0.12);
-      this.la.solve(0, this.handGrip?.leftRailRest);
-      this.ra.solve(0, this.handGrip?.rightRailRest);
+      // Tuck the elbow nearest the neighbouring player behind the torso.
+      if (pose.coopSide === 1) this.la.pole.set(-0.12, 0.24, 1);
+      if (pose.coopSide === -1) this.ra.pole.set(0.12, 0.24, 1);
+      this.la.solve(0, this.handGrip?.leftRailRest, 0, pose.boundary);
+      this.ra.solve(0, this.handGrip?.rightRailRest, 0, pose.boundary);
     } else {
       this.hangArm(this.la, -1, pose);
       this.hangArm(this.ra, 1, pose);
     }
   }
 
-  private solveLegs(leftYaw: number, rightYaw: number, kneeYaw: number, delta: number, snap: boolean): void {
+  private solveLegs(leftYaw: number, rightYaw: number, kneeYaw: number, delta: number, snap: boolean, boundary?: Plane, routine = false): void {
     const left = this.ll;
     const right = this.rl;
     if (snap) this.leftAvoidance = this.rightAvoidance = 0;
@@ -386,6 +434,10 @@ export class KinematicRig {
       solveTwoBoneIK(left.root, left.target, left.upperLength, left.lowerLength, left.pole, left.result);
       solveTwoBoneIK(right.root, right.target, right.upperLength, right.lowerLength, right.pole, right.result);
     }
+    if (boundary) {
+      left.clearSeam(boundary, routine);
+      right.clearSeam(boundary, routine);
+    }
     left.apply(leftYaw);
     right.apply(rightYaw);
   }
@@ -418,8 +470,11 @@ export class KinematicRig {
     this.armOffset.set(side * Math.max(outward * 0.68, outward + side * drift.x),
       -drop * Math.cos(pitch) + drift.y, -0.025 + drop * Math.sin(pitch)).applyAxisAngle(Y, yaw);
     chain.target.copy(chain.root).add(this.armOffset);
+    const boundary = pose.armBoundary ?? pose.boundary;
+    if (boundary) chain.target.addScaledVector(boundary.normal,
+      Math.max(0, 0.15 - boundary.distanceToPoint(chain.target)));
     chain.pole.set(side * (0.68 + (abduction - defaultRelaxedArms.abduction) * 0.045), 0, 1).applyAxisAngle(Y, yaw);
-    chain.solve(yaw, 'forearm', side * MathUtils.degToRad(wristTilt) + sway * 0.7);
+    chain.solve(yaw, 'forearm', side * MathUtils.degToRad(wristTilt) + sway * 0.7, boundary);
   }
 
   private placeFoot(chain: Chain, point: Vector3, sole: Sole, yaw: number): void {

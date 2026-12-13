@@ -1,6 +1,6 @@
 import type { ArcadeLayouts } from '../scene/arcadeLayout';
 import type { Preview } from '../scene/layout';
-import { drawPanelArrow, LANE_COLORS } from '../scene/PanelArrow';
+import { drawPanelArrow, LANE_COLORS, playerColor, PLAYER_COLORS } from '../scene/PanelArrow';
 import { beatAt } from '../engine/timing';
 import type { ScrollMode } from '../engine/timing';
 import { upperBound } from '../engine/chart';
@@ -29,9 +29,10 @@ interface HighwaySurface {
 type Hold = Extract<Note, { type: 'hold' }>;
 type Hit = { note: Note; x: number; top: number; bottom: number; radius: number; body?: boolean };
 type Lane = { holds: Hold[]; latestEnd: number[] };
-type BracketCue = { time: number; end: number; a: number; b: number; aTime: number; bTime: number; foot: Foot; sustained: boolean };
+type BracketCue = { time: number; end: number; a: number; b: number; aTime: number; bTime: number; foot: Foot; sustained: boolean; player?: 1 | 2 };
 
 export class NoteHighway {
+  focusPlayer = false;
   private wheelPixels = 0;
   private pixelsPerUnit = 0;
   private hits?: Hit[];
@@ -116,9 +117,12 @@ export class NoteHighway {
       lane.latestEnd.push(Math.max(note.endTime, lane.latestEnd.at(-1) ?? -Infinity));
     }
     this.brackets = [];
-    for (const foot of ['L', 'R'] as const) {
+    const parts = chart.routine ? [1, 2].map(p => chart.notes.filter(n => n.player === p))
+      : chart.coop && chart.mode === 'double'
+      ? [chart.notes.filter(n => n.pad < 5), chart.notes.filter(n => n.pad >= 5)] : [chart.notes];
+    for (const part of parts) for (const foot of ['L', 'R'] as const) {
       let previous: BracketCue | undefined;
-      for (const event of footContacts(chart.notes.filter(note => note.foot === foot), preview)) {
+      for (const event of footContacts(part.filter(note => note.foot === foot), preview)) {
         if (previous && (previous.a !== event.pair?.[0] || previous.b !== event.pair?.[1]
           || (event.staggered && event.time === event.staggered.firstTime))) {
           previous.end = Math.min(previous.end, event.time);
@@ -133,7 +137,7 @@ export class NoteHighway {
         } else {
           const aTime = roll && roll.firstPad !== a ? roll.secondTime : event.time;
           const bTime = roll && roll.firstPad !== b ? roll.secondTime : event.time;
-          previous = { time: event.time, end: event.pairEnd, a, b, aTime, bTime, foot, sustained };
+          previous = { time: event.time, end: event.pairEnd, a, b, aTime, bTime, foot, sustained, player: part[0]?.player };
           this.brackets.push(previous);
         }
       }
@@ -161,7 +165,11 @@ export class NoteHighway {
     const lanes = this.lanes.length;
     const lane = (width - 16) / lanes;
     const size = Math.min(this.surface?.maxArrowRadius ?? 16, lane * 0.34);
-    const keyColors = !this.multiview && this.settings.palette === 'keys';
+    const keyColors = !this.focusPlayer && !this.multiview && this.settings.palette === 'keys';
+    const coop = this.chart.coop;
+    const laneColor = (pad: number) => LANE_COLORS[pad % 5];
+    const noteColor = (note: Note) => coop ? (note.player ? PLAYER_COLORS[note.player - 1] : playerColor(note.pad))
+      : keyColors ? laneColor(note.pad) : FOOT_COLORS[note.foot];
     const light = this.canvas.dataset.theme === 'light';
     const accents = light ? { L: '#007c70', R: '#ba245a' } : FOOT_COLORS;
     const receptor = this.surface?.receptorY ?? (this.multiview ? size + 14 : 44);
@@ -181,13 +189,13 @@ export class NoteHighway {
     const y = (t: number) => receptor + (positionAt(t) - origin) * pixels;
 
     for (let i = 0; i < lanes; i++) {
-      ctx.fillStyle = active[i] ? (keyColors ? LANE_COLORS[i % 5] : '#9973ee') + (light ? '44' : '1c')
+      ctx.fillStyle = active[i] ? (keyColors ? laneColor(i) : '#9973ee') + (light ? '44' : '1c')
         : light ? (i % 2 === 0 ? '#4756950f' : '#47569503') : (i % 2 === 0 ? '#c1b4ff0a' : '#c1b4ff04');
       ctx.fillRect(center(i) - lane / 2, 0, lane, height);
       ctx.fillStyle = light ? '#46539029' : '#b5a6ed17';
       ctx.fillRect(center(i) - lane / 2, 0, 1, height);
     }
-    if (lanes === 10 && !this.surface) {
+    if (lanes === 10 && (!this.surface || coop)) {
       ctx.fillStyle = light ? '#50408377' : '#b19ae16b';
       ctx.fillRect(center(5) - lane / 2, 0, 1, height);
     }
@@ -217,9 +225,9 @@ export class NoteHighway {
         if (bottom < top) continue;
         const x = center(pad);
         this.hits?.push({ note, x, top, bottom, radius: size * 0.55, body: true });
-        ctx.fillStyle = (keyColors ? LANE_COLORS[note.pad % 5] : FOOT_COLORS[note.foot]) + '63';
+        ctx.fillStyle = noteColor(note) + '63';
         ctx.fillRect(x - size * 0.38, top, size * 0.76, bottom - top);
-        ctx.fillStyle = accents[note.foot] + 'be';
+        ctx.fillStyle = (coop ? noteColor(note) : accents[note.foot]) + 'be';
         ctx.fillRect(x - size * 0.38, top, size * 0.11, bottom - top);
         ctx.fillRect(x - size * 0.48, bottom - 2, size * 0.96, 3);
       }
@@ -228,7 +236,7 @@ export class NoteHighway {
     ctx.fillStyle = light ? '#6343ac99' : '#b196ff79';
     ctx.fillRect(8, receptor, width - 16, 1);
     for (let pad = 0; pad < lanes; pad++) {
-      const color = keyColors ? LANE_COLORS[pad % 5] : '#baacd4';
+      const color = keyColors ? laneColor(pad) : '#baacd4';
       drawPanelArrow(ctx, pad, center(pad), receptor, size, color, active[pad] ? 'flash' : 'socket');
     }
 
@@ -243,7 +251,7 @@ export class NoteHighway {
       const drop = size * 1.15 + 2;
       const a = center(bracket.a);
       const b = center(bracket.b);
-      ctx.strokeStyle = accents[bracket.foot] + (light ? 'd9' : '8c');
+      ctx.strokeStyle = (coop && bracket.player ? PLAYER_COLORS[bracket.player - 1] : coop ? playerColor(bracket.a) : accents[bracket.foot]) + (light ? 'd9' : '8c');
       ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.moveTo(a, aY);
@@ -258,15 +266,15 @@ export class NoteHighway {
       const x = center(note.pad);
       const radius = Math.min(lane / 2, size + 4);
       this.hits?.push({ note, x, top: position - radius, bottom: position + radius, radius });
-      drawPanelArrow(ctx, note.pad, x, position, size, keyColors ? LANE_COLORS[note.pad % 5] : FOOT_COLORS[note.foot], 'note');
-      if (keyColors) this.footMark(note.foot, x, position + size * 0.91, size, light);
+      drawPanelArrow(ctx, note.pad, x, position, size, noteColor(note), 'note');
+      if (coop || keyColors) this.footMark(note.foot, x, position + size * 0.91, size, light);
     }
   }
 
   private footMark(foot: Foot, x: number, y: number, size: number, light: boolean): void {
     const ctx = this.context;
-    ctx.fillStyle = FOOT_COLORS[foot];
-    if (size < 9) {
+    ctx.fillStyle = this.chart.coop ? '#ffffff' : FOOT_COLORS[foot];
+    if (size < 9 && !this.chart.coop) {
       ctx.beginPath();
       ctx.arc(x, y + 1, Math.max(1.2, size * 0.19), 0, Math.PI * 2);
       if (light) {

@@ -17,6 +17,10 @@ npm ci
 npm run dev
 ```
 
+Windows 安装 Chrome 后，可双击 `Start-GPU.cmd` 或运行 `npm run dev:gpu`，用独立的 Chrome 配置请求高性能显卡。保留本地服务窗口，查看「场景与显示」下的 GPU 名称确认实际选卡。此入口使用独立的浏览器存储，首次使用请重新导入已导出的脚法 JSON、音频和自选 VRM。
+
+「渲染质量」默认均衡，最高 60 FPS。节能档最高 30 FPS，关闭动态阴影。高画质档保留原有分辨率策略。暂停并静止后停止重绘。
+
 打开终端显示的本地地址，默认是 `http://localhost:5173/`。生产版生成在 `dist/`，可用任意静态 HTTP 服务器托管。
 
 ```powershell

@@ -15,7 +15,7 @@ import type { Mode, Preview } from '../scene/layout';
 import { LoopControls } from './LoopControls';
 import { FootEditor } from './FootEditor';
 import { scrollRange } from '../storage/viewerStorage';
-import type { RecentImport } from '../storage/viewerStorage';
+import type { RecentImport, ViewerPreferences } from '../storage/viewerStorage';
 import type { ArrowPalette, HighwaySettings } from './NoteHighway';
 
 type Files = (files: File[]) => void;
@@ -40,12 +40,16 @@ type Callbacks = {
   arcadeScrollRate: (value: number) => void;
   arcadeLayouts: (value: HighwaySettings['arcadeLayouts']) => void;
   arcadeDistance: (value: number) => void;
+  quality: (value: ViewerPreferences['quality']) => void;
   stageStyle: (value: StageStyle) => void;
   lightChart: (value: boolean) => void;
+  coop: (value: boolean) => void;
   armTuning: (key: keyof RelaxedArmTuning, value: number) => void;
   e5CenterScale: (value: number) => void;
   showArcade: (value: boolean) => void;
   difficulty: (index: number) => void;
+  partner: (selection: AvatarSelection, file?: File) => void;
+  focusPlayer: (player: number) => void;
   character: (value: AvatarSelection) => void;
   demo: () => void;
   resetCamera: () => void;
@@ -104,7 +108,7 @@ export class ViewerUI {
   private scrubbing = false;
 
   constructor(private readonly root: HTMLElement, tuning: Tuning, private readonly callbacks: Callbacks,
-    display: Pick<HighwaySettings, 'arcadeLayouts' | 'scrollMode' | 'scrollRate' | 'arcadeScrollRate'> & { lightChart: boolean; stageStyle: StageStyle; arcadeDistance: number; e5CenterScale: number }) {
+    display: Pick<HighwaySettings, 'arcadeLayouts' | 'scrollMode' | 'scrollRate' | 'arcadeScrollRate'> & { lightChart: boolean; quality: ViewerPreferences['quality']; stageStyle: StageStyle; arcadeDistance: number; e5CenterScale: number }) {
     root.innerHTML = `
       <div class="app-shell">
         <header class="topbar">
@@ -118,13 +122,13 @@ export class ViewerUI {
               <button id="open-chart" class="tool" type="button" title="可同时选择谱面和一份配套音频"><span aria-hidden="true">♪</span> 导入谱面＋音频</button>
               <button id="open-recent" class="tool" type="button">最近导入</button>
               <button id="open-audio" class="tool" type="button"><span aria-hidden="true">◖))</span> 导入音频</button>
-              <button id="open-vrm" class="tool" type="button"><span aria-hidden="true">◇</span> 导入 VRM</button>
+              <button id="open-vrm" class="tool" type="button"><span aria-hidden="true">◇</span><b class="duo-key">1P</b> 导入 VRM</button>
             </div>
             <div class="selectors">
               <label class="select-wrap"><span>模式</span><select id="mode" aria-label="踏板模式"><option value="single">Single · 5 键</option><option value="double">Double · 10 键</option></select></label>
               <label class="select-wrap"><span>踏板</span><select id="preview" aria-label="踏板预览方式"><option value="piu">PIU · 有栏杆</option><option value="e5">E舞成名 · 无栏杆</option></select></label>
               <label id="ssc-difficulty-control" class="select-wrap" hidden><span>难度</span><select id="ssc-difficulty" aria-label="SSC 难度"></select></label>
-              <label class="select-wrap"><span>角色</span><select id="rig" aria-label="角色模型"><option value="default">程序化人偶</option><option value="vrm" disabled>本地 VRM</option>${Object.keys(builtinAvatars).filter(hasBuiltinAvatar).map(id => `<option value="${id}">${builtinAvatars[id].label}</option>`).join('')}</select></label>
+              <label class="select-wrap"><span class="solo-key">角色</span><span class="duo-key">1P</span><select id="rig" aria-label="角色模型"><option value="default">程序化人偶</option><option value="vrm" disabled>本地 VRM</option>${Object.keys(builtinAvatars).filter(hasBuiltinAvatar).map(id => `<option value="${id}">${builtinAvatars[id].label}</option>`).join('')}</select></label>
             </div>
           </nav>
           <input id="file-chart" type="file" accept=".ssc,.sm,.json,application/json,${audioAccept}" multiple hidden>
@@ -141,7 +145,8 @@ export class ViewerUI {
                 <button id="foot-open" class="tool" type="button">编辑脚法</button>
               </div>
             </div>
-            <div class="chart-summary"><strong id="chart-title"></strong><span id="chart-meta"></span></div>
+            <div class="chart-summary"><strong id="chart-title"></strong><span id="chart-meta"></span>
+              <select id="focus-player" aria-label="编辑玩家" hidden><option value="0">全部玩家</option><option value="1">1P</option><option value="2">2P</option></select></div>
             <div class="highway-frame">
               <canvas id="highway" aria-label="由下至上滚动的谱面"></canvas>
               <div id="quick-hint"><span>左键 · 左脚</span><span>右键 · 右脚</span></div>
@@ -151,7 +156,7 @@ export class ViewerUI {
               <div class="scroll-control"><label for="arcade-scroll-rate">街机屏流速<output id="arcade-scroll-rate-value" for="arcade-scroll-rate"></output></label><input id="arcade-scroll-rate" aria-label="街机屏流速" type="range" min="${scrollRange.min}" max="${scrollRange.max}" step="0.05" value="${display.arcadeScrollRate}"></div>
             </div>
             <div class="legend">
-              <span><i></i> 左脚 L</span><span><i></i> 右脚 R</span>
+              <span><i></i><b class="solo-key">左脚 L</b><b class="duo-key">1P</b></span><span><i></i><b class="solo-key">右脚 R</b><b class="duo-key">2P</b></span>
               <label class="scroll-mode">
                 <select id="scroll-mode" aria-label="谱面流速模式">
                   <option value="constant">恒定流速</option>
@@ -169,7 +174,7 @@ export class ViewerUI {
               <div class="angle steps"><span>脚部俯视</span></div>
               <div class="score-view"><canvas id="multi-score" aria-label="街机谱面"></canvas></div>
               <div class="feet-view">
-                <div class="multi-legend"><span>左脚 L</span><span>右脚 R</span><span id="multi-tempo"></span></div>
+                <div class="multi-legend"><span><b class="solo-key">左脚 L</b><b class="duo-key">1P</b></span><span><b class="solo-key">右脚 R</b><b class="duo-key">2P</b></span><span id="multi-tempo"></span></div>
                 <canvas id="multi-feet" aria-label="脚法谱面"></canvas>
               </div>
             </div>
@@ -180,14 +185,31 @@ export class ViewerUI {
             <details open class="scene-settings">
               <summary><h2>场景与显示</h2><span aria-hidden="true"></span></summary>
               <div class="stage-display-controls">
+                <label for="coop">游玩人数</label>
+                <select id="coop"><option value="solo">单人</option><option value="duo">Co-op · 双人</option></select>
+                <div id="coop-info" hidden></div>
+                <div id="partner-controls" hidden>
+                  <label for="rig-2">2P</label>
+                  <select id="rig-2"></select>
+                  <button type="button" class="tool" id="open-vrm-2">导入 VRM</button>
+                  <input id="file-vrm-2" type="file" accept=".vrm" hidden>
+                </div>
                 <label for="stage-style">场景风格</label>
                 <select id="stage-style" aria-label="场景风格">
                   <option value="dark">深色舞台</option><option value="bright">明亮演播室</option><option value="arcade">街机厅</option>
                 </select>
+                <label for="quality">渲染质量</label>
+                <select id="quality">
+                  <option value="eco">节能 · 30 FPS</option>
+                  <option value="balanced">均衡 · 60 FPS</option>
+                  <option value="high">高画质</option>
+                </select>
+                <div id="gpu-info" hidden></div>
                 <label for="chart-theme">谱面明暗</label>
                 <select id="chart-theme"><option value="dark">深色</option><option value="light">浅色</option></select>
                 <label for="arrow-palette">箭头配色</label>
                 <select id="arrow-palette" aria-label="箭头配色"><option value="keys">键位色</option><option value="feet">左右脚色</option></select>
+                <span class="duo-key"><b>1P</b> / <b>2P</b></span>
                 <div class="screen-actions">
                   <button id="toggle-arcade" class="tool" type="button" aria-pressed="true">街机屏</button>
                   ${layoutPanel}
@@ -268,7 +290,7 @@ export class ViewerUI {
       </dialog>
       <dialog id="foot-dialog" aria-labelledby="foot-heading">
         <header><div><h2 id="foot-heading">编辑脚法</h2><p id="foot-context"></p></div><button id="foot-close" class="tool" type="button">完成</button></header>
-        <div class="foot-nav"><button id="foot-prev" class="tool" type="button" aria-label="上一页">‹</button><output id="foot-page"></output><button id="foot-next" class="tool" type="button" aria-label="下一页">›</button><button id="foot-follow" class="tool" type="button">定位播放头</button></div>
+        <div class="foot-nav"><select id="foot-player" aria-label="编辑玩家" hidden></select><button id="foot-prev" class="tool" type="button" aria-label="上一页">‹</button><output id="foot-page"></output><button id="foot-next" class="tool" type="button" aria-label="下一页">›</button><button id="foot-follow" class="tool" type="button">定位播放头</button></div>
         <div id="foot-rows"></div>
         <footer><span>导出当前难度与脚法</span><button id="foot-export" class="tool primary" type="button">导出 JSON</button></footer>
       </dialog>
@@ -282,6 +304,9 @@ export class ViewerUI {
       this.highway.dataset.theme = theme.value;
       callbacks.lightChart(theme.value === 'light');
     });
+    const quality = byId<HTMLSelectElement>(root, 'quality');
+    quality.value = display.quality;
+    quality.onchange = () => callbacks.quality(quality.value as ViewerPreferences['quality']);
     const style = byId<HTMLSelectElement>(root, 'stage-style');
     style.value = display.stageStyle;
     style.addEventListener('change', () => callbacks.stageStyle(style.value as StageStyle));
@@ -294,6 +319,23 @@ export class ViewerUI {
     this.mode = byId(root, 'mode');
     this.preview = byId(root, 'preview');
     this.rig = byId(root, 'rig');
+    const rig2 = byId<HTMLSelectElement>(root, 'rig-2');
+    rig2.innerHTML = this.rig.innerHTML;
+    rig2.onchange = () => callbacks.partner(rig2.value as AvatarSelection);
+    const file2 = byId<HTMLInputElement>(root, 'file-vrm-2');
+    byId(root, 'open-vrm-2').onclick = () => file2.click();
+    file2.onchange = () => {
+      const file = file2.files?.[0];
+      file2.value = '';
+      if (file) callbacks.partner('vrm', file);
+    };
+    const focus = byId<HTMLSelectElement>(root, 'focus-player');
+    const filter = byId<HTMLSelectElement>(root, 'foot-player');
+    filter.innerHTML = focus.innerHTML;
+    for (const select of [focus, filter]) select.onchange = () => {
+      callbacks.focusPlayer(Number(select.value));
+      if (select === filter) this.footEditor.follow();
+    };
     this.clock = byId(root, 'current-time');
     this.duration = byId(root, 'duration');
     this.combo = byId(root, 'combo');
@@ -346,6 +388,8 @@ export class ViewerUI {
     }
     this.mode.addEventListener('change', () => this.callbacks.mode(this.mode.value as Mode));
     this.preview.addEventListener('change', () => this.callbacks.preview(this.preview.value as Preview));
+    const coop = byId<HTMLSelectElement>(this.root, 'coop');
+    coop.addEventListener('change', () => this.callbacks.coop(coop.value === 'duo'));
     const palette = byId<HTMLSelectElement>(this.root, 'arrow-palette');
     palette.addEventListener('change', () => this.callbacks.palette(palette.value as ArrowPalette));
     const arcade = byId<HTMLButtonElement>(this.root, 'toggle-arcade');
@@ -594,7 +638,7 @@ export class ViewerUI {
 
   setMode(mode: Mode): void {
     this.mode.value = mode;
-    this.layoutEditor.setMode(mode);
+    this.layoutEditor.setMode(this.root.classList.contains('coop') ? 'double' : mode);
   }
 
   setRate(rate: Speed): void {
@@ -603,7 +647,20 @@ export class ViewerUI {
     }
   }
 
-  setFootwork(chart: Chart, preview: Preview): void {
+  setFootwork(chart: Chart, preview: Preview, focus: number): void {
+    this.root.classList.toggle('coop', !!chart.coop);
+    this.layoutEditor.setMode(chart.coop ? 'double' : chart.mode);
+    byId<HTMLSelectElement>(this.root, 'coop').value = chart.coop ? 'duo' : 'solo';
+    byId<HTMLSelectElement>(this.root, 'coop').disabled = !!chart.routine;
+    byId(this.root, 'partner-controls').hidden = !chart.coop;
+    this.root.classList.toggle('focus-player', !!focus);
+    for (const id of ['focus-player', 'foot-player']) {
+      const select = byId<HTMLSelectElement>(this.root, id);
+      select.hidden = !chart.coop;
+      select.value = String(focus);
+    }
+    byId(this.root, 'coop-info').hidden = !chart.coop;
+    byId(this.root, 'stage-mode').hidden = !!chart.coop;
     this.footEditor.setChart(chart, preview);
   }
 
@@ -629,6 +686,10 @@ export class ViewerUI {
     byId(this.root, 'chart-title').textContent = chart.title;
     const names = preview === 'e5' ? ['左后', '左前', '中心', '右前', '右后'] : PAD_NAMES;
     this.refreshChartLabels = () => {
+      byId(this.root, 'coop-info').textContent = chart.routine ? t('原谱协作 · 1P 红色，2P 蓝色，跨板换位')
+        : chart.mode === 'single'
+        ? t('双板同步 · 两人各跳同一张单板谱')
+        : t('双板分工 · 1P 左板，2P 右板');
       const notes = chart.notes.length + ' ' + (english && chart.notes.length === 1 ? 'note' : t('音符'));
       const meta = byId(this.root, 'chart-meta');
       let last = '';
@@ -677,6 +738,13 @@ export class ViewerUI {
 
   setPad(index: number, active: boolean): void {
     this.debugButtons[index]?.setAttribute('aria-pressed', String(active));
+  }
+
+  setPartner(selection: AvatarSelection, filename?: string): void {
+    const rig = byId<HTMLSelectElement>(this.root, 'rig-2');
+    rig.options[1].disabled = !filename;
+    rig.value = selection;
+    byId(this.root, 'open-vrm-2').title = filename ?? t('导入本地 VRM');
   }
 
   setVrm(selection: AvatarSelection, filename?: string): void {

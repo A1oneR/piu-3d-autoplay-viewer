@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:gpu": "node scripts/dev-gpu.mjs",
     "build": "vite build",
     "preview": "vite preview"
   },

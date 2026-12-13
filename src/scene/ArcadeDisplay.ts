@@ -109,7 +109,7 @@ export class ArcadeDisplay {
     ctx.textAlign = 'right';
     ctx.fillStyle = '#9faeec';
     ctx.font = 'bold 14px Consolas, monospace';
-    ctx.fillText(`${this.chart.mode === 'double' ? 'DOUBLE' : 'SINGLE'}  ·  AUTO`, 620, hudHeight / 2);
+    ctx.fillText(`${this.chart.coop ? 'CO-OP' : this.chart.mode === 'double' ? 'DOUBLE' : 'SINGLE'}  ·  AUTO`, 620, hudHeight / 2);
     ctx.textAlign = 'left';
     ctx.fillStyle = '#b0bfeb';
     ctx.fillText(`${bpmLabel(this.chart, time)}  ·  ${this.preview === 'e5' ? 'E5' : 'PIU'}`, 20, height - hudHeight / 2);

@@ -1,5 +1,7 @@
 // The five silhouettes and receptor colors follow the local piu-web playfield.
 export const LANE_COLORS = ['#46c9ff', '#ff526b', '#ffd24c', '#ff526b', '#46c9ff'] as const;
+export const PLAYER_COLORS = ['#ff4050', '#398aff'] as const;
+export const playerColor = (pad: number): string => PLAYER_COLORS[pad < 5 ? 0 : 1];
 const angles = [-135, -45, 0, 45, 135];
 
 function outline(ctx: CanvasRenderingContext2D, key: number, size: number): void {

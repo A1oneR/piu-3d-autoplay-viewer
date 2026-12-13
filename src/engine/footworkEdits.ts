@@ -14,11 +14,12 @@ export interface EditBeat {
 
 export function editBeats(notes: readonly Note[]): EditBeat[] {
   const beats: EditBeat[] = [];
-  const holds = { L: new Map<number, number>(), R: new Map<number, number>() };
+  const tracks = Array.from({ length: 3 }, () => ({ L: new Map<number, number>(), R: new Map<number, number>() }));
   for (let start = 0; start < notes.length;) {
     const time = notes[start].time;
     let end = start + 1;
-    while (notes[end]?.time === time) end++;
+    while (notes[end]?.time === time && notes[end].player === notes[start].player) end++;
+    const holds = tracks[notes[start].player ?? 0];
     for (const foot of ['L', 'R'] as const) {
       for (const [pad, until] of holds[foot]) if (until <= time) holds[foot].delete(pad);
     }

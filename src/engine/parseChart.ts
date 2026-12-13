@@ -1,6 +1,6 @@
 import { readTiming } from './timing';
 import { chartTiming } from './parseSsc';
-import { assignFeet } from './chart';
+import { assignFeet, routineFeet } from './chart';
 import type { Chart, Foot, UnassignedNote } from './chart';
 import type { Mode } from '../scene/layout';
 
@@ -76,7 +76,8 @@ export function parseChart(input: unknown, filename: string): { chart: Chart; wa
       invalid++;
       continue;
     }
-    const key = type === 'hold' ? `${pad}/${time}/${endTime}` : `${pad}/${time}`;
+    const owner = row.player === 1 || row.player === 2 ? row.player : undefined;
+    const key = [owner, pad, time, type === 'hold' ? endTime : null].join('/');
     if (seen.has(key)) {
       invalid++;
       continue;
@@ -87,16 +88,18 @@ export function parseChart(input: unknown, filename: string): { chart: Chart; wa
     if (!foot) guessed++;
     if (limb === 'h' || limb === 'e') hands++;
     const base = row.footLocked === true && foot ? { time, pad, foot, footLocked: true } : { time, pad, foot };
-    valid.push(type === 'hold' ? { ...base, type, endTime } : { ...base, type });
+    valid.push(type === 'hold' ? { ...base, player: owner, type, endTime } : { ...base, player: owner, type });
   }
   if (!valid.length) throw new Error('谱面没有可用音符，请检查时间、踏板索引和长按结束时间。');
+  const routine = mode === 'double' && valid.every(n => n.player) && valid.some(n => n.player === 1) && valid.some(n => n.player === 2);
+  if (!routine) for (const note of valid) delete note.player;
   if (invalid) warnings.push(`跳过 ${invalid} 个无效或重复音符。`);
   if (guessed) warnings.push(`${guessed} 个音符使用脚法推断${hands ? `，其中 ${hands} 个为手或其他肢体标注` : ''}。`);
   return {
     chart: {
       title, sourceTitle, difficulty: text(meta.difficulty) || undefined,
       preview: meta.preview === 'e5' || meta.preview === 'piu' ? meta.preview : undefined,
-      timing, bpm: Number.isFinite(bpm) ? bpm : 140, mode, notes: assignFeet(valid, mode),
+      timing, bpm: Number.isFinite(bpm) ? bpm : 140, mode, routine, notes: routine ? routineFeet(valid) : assignFeet(valid, mode),
     },
     warnings,
   };

@@ -9,6 +9,9 @@ export const defaultTuning = { lift: 0.11, smoothing: 1, twist: 1 };
 export type Tuning = typeof defaultTuning;
 
 export interface BodyPose {
+  boundary?: import('three').Plane;
+  armBoundary?: import('three').Plane;
+  coopSide?: -1 | 1;
   hip: Vector3;
   leftFoot: Vector3;
   rightFoot: Vector3;
@@ -65,27 +68,39 @@ export class MotionController {
   private yawTarget = 0;
   private crossoverSide = 0;
 
-  constructor(private chart: Chart, private preview: Preview = 'piu') {
-    this.planner = new FootMotionPlanner(chart, preview, this.centerScale);
+  constructor(private chart: Chart, private preview: Preview = 'piu', private readonly coop = false) {
+    this.planner = new FootMotionPlanner(chart, preview, this.centerScale, coop);
   }
 
   setChart(chart: Chart, preview = this.preview): void {
     this.chart = chart;
     this.preview = preview;
-    this.planner = new FootMotionPlanner(chart, preview, this.centerScale);
+    this.planner = new FootMotionPlanner(chart, preview, this.centerScale, this.coop);
     this.reset();
   }
 
   setE5CenterScale(scale: number): void {
     if (scale === this.centerScale) return;
     this.centerScale = scale;
-    if (this.preview === 'e5') this.planner = new FootMotionPlanner(this.chart, this.preview, scale);
+    if (this.preview === 'e5') this.planner = new FootMotionPlanner(this.chart, this.preview, scale, this.coop);
   }
 
   reset(): void {
     this.snap = true;
     this.yawTarget = 0;
     this.crossoverSide = 0;
+  }
+
+  // Read the planned stance without advancing pose smoothing or the IK state.
+  get clearanceLeft(): number { return this.left.free ?? 0; }
+  get clearanceRight(): number { return this.right.free ?? 0; }
+
+  stanceAt(time: number, out: Vector3, left: Vector3, right: Vector3): Vector3 {
+    this.planner.sample('L', time, 0, this.aheadLeft);
+    this.planner.sample('R', time, 0, this.aheadRight);
+    left.copy(this.aheadLeft.point);
+    right.copy(this.aheadRight.point);
+    return out.lerpVectors(left, right, 0.5);
   }
 
   sample(time: number, dt: number): BodyPose {
@@ -96,7 +111,7 @@ export class MotionController {
     this.pose.rightBracket = this.right.bracket;
     this.pose.leftThighSwing = this.left.thighSwing;
     this.pose.rightThighSwing = this.right.thighSwing;
-    const hasRail = this.pose.hasRail = this.preview === 'piu';
+    const hasRail = this.pose.hasRail = this.preview === 'piu' && !this.chart.routine;
     const doubleRail = this.pose.separateRails = hasRail && this.chart.mode === 'double';
     const { leftFoot: l, rightFoot: r, hip, leftGrip, rightGrip } = this.pose;
     this.armLag.copy(hip);
@@ -121,8 +136,10 @@ export class MotionController {
     const extension = 0.94 * sparse * (1 - MathUtils.smoothstep(span, 0.68, 0.95)) * (1 - 0.16 * impact);
     const legRest = Math.max(idle, extension);
     this.pose.resting = MathUtils.lerp(this.pose.resting, legRest, follow);
-    const playingHeight = 0.89 - MathUtils.clamp((span - 0.34) * 0.19, 0, 0.31) - impact * 0.025;
-    const y = (hasRail ? PAD_TOP : E5_PAD_TOP) + MathUtils.lerp(playingHeight, 0.99, legRest);
+    // Stand taller through ordinary runs, retaining the lower stance for wide reaches.
+    const playingHeight = 0.89 + 0.025 * (1 - MathUtils.smoothstep(span, 0.5, 0.9))
+      - MathUtils.clamp((span - 0.34) * 0.19, 0, 0.31) - impact * 0.025;
+    const y = (this.preview === 'piu' ? PAD_TOP : E5_PAD_TOP) + MathUtils.lerp(playingHeight, 0.99, legRest);
     hip.set(MathUtils.lerp(hip.x, x, follow), MathUtils.lerp(hip.y, y, follow), MathUtils.lerp(hip.z, z, follow));
 
     this.updateHeading(time, dt);

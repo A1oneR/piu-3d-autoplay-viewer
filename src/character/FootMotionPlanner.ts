@@ -37,6 +37,7 @@ export interface FootSample {
   travelYaw: number;
   thighSwing: number;
   support: number;
+  free?: number;
   impact: number;
   resting: number;
   yaw?: number;
@@ -166,14 +167,18 @@ function shiftContact(step: Placement, target: Vector3): void {
   step.point.copy(target);
 }
 
-function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3>, centerScale: number): Record<Foot, Step[]> {
+function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3>, centerScale: number, coop: boolean): Record<Foot, Step[]> {
   const pads = (preview === 'piu' ? PAD_POSITIONS : E5_PADS)[chart.mode];
   const landings = pads.map((_, index) => landingOutline(preview, chart.mode, index, 0.054, centerScale));
   const edges = pads.map((_, index) => landingOutline(preview, chart.mode, index, 0.026, centerScale));
   const place = (foot: Foot, from: Vector3, pad: number, pair?: [number, number], support?: Vector3): Placement => {
     if (!pair) {
       const point = nearestOnPanel(from, landings[pad], pads[pad].y);
-      if (support) spaceLanding(point, pads[pad], landings[pad], support, foot);
+      // Use the full pad in co-op instead of shuffling between the nearest edges.
+      // Keep bracket pivots and already planted feet on their contact points.
+      if (chart.routine) point.copy(pads[pad]);
+      else if (coop && point.distanceToSquared(from) > 0.0001) point.lerp(pads[pad], 0.86);
+      if (support && !chart.routine) spaceLanding(point, pads[pad], landings[pad], support, foot);
       // Estimate the stance from both the contact and the intended key, even on adjacent edges.
       const stance = preview === 'e5' ? point.clone().lerp(pads[pad], 0.66) : point;
       return { point, stance };
@@ -277,18 +282,24 @@ export class FootMotionPlanner {
   private readonly steps: Record<Foot, Step[]>;
   private readonly idle: Record<Foot, Vector3>;
 
-  constructor(chart: Chart, private readonly preview: Preview = 'piu', centerScale = 1) {
+  constructor(chart: Chart, private readonly preview: Preview = 'piu', centerScale = 1, private readonly coop = false) {
     const pads = (preview === 'piu' ? PAD_POSITIONS : E5_PADS)[chart.mode];
     this.idle = { L: pads[chart.mode === 'single' ? 0 : 4], R: pads[chart.mode === 'single' ? 4 : 5] };
+    if (chart.routine) {
+      const center = pads[chart.notes[0]?.player === 2 ? 7 : 2];
+      this.idle = { L: center.clone().setX(center.x - 0.18), R: center.clone().setX(center.x + 0.18) };
+    }
     if (preview === 'e5') {
       // Start between the rear and front keys, leaving the initial bracket clear.
       this.idle.L = this.idle.L.clone().setZ(0);
       this.idle.R = this.idle.R.clone().setZ(0);
     }
-    this.steps = contactSteps(chart, preview, this.idle, centerScale);
+    this.steps = contactSteps(chart, preview, this.idle, centerScale, coop);
     this.planDetours();
-    if (preview === 'piu') this.refineCrossings();
-    this.spacePasses();
+    if (!chart.routine) {
+      if (preview === 'piu') this.refineCrossings();
+      this.spacePasses();
+    }
     if (chart.mode === 'double') this.alignHorizontalBrackets();
     if (preview === 'e5') this.alignRepeatedBrackets();
   }
@@ -751,6 +762,8 @@ export class FootMotionPlanner {
     const next = steps[index];
     const after = time - (prev?.release ?? -Infinity);
     const before = (next?.land ?? Infinity) - time;
+    // A clearance step can only lift between a release and the next contact.
+    if (this.coop) out.free = MathUtils.smoothstep(Math.min(after, before), 0, 0.085);
     out.resting = MathUtils.smoothstep(after, 0.23, 0.90) * MathUtils.smoothstep(before, 0.25, 0.62);
     out.point.copy(prev?.point ?? this.idle[foot]);
     out.stance.copy(prev?.stance ?? this.idle[foot]);
@@ -782,7 +795,11 @@ export class FootMotionPlanner {
     const interval = prev ? next.land - prev.land : Infinity;
     const followsTap = prev && !prev.settling && prev.release === prev.land;
     const repeatLift = followsTap ? (interval <= 0.68 ? 0.38 : distance < 0.025 ? 0.25 : 0) : 0;
-    const depart = next.swingStart ?? departure(next, prev, distance, pivot);
+    let depart = next.swingStart ?? departure(next, prev, distance, pivot);
+    // A longer cooperative stride must not steal time from an active hold.
+    if (this.coop && prev && !pivot && prev.release > prev.land && next.land > prev.release) {
+      depart = Math.max(depart, prev.release);
+    }
     if (time < depart) return;
 
     const phase = (time - depart) / (next.land - depart);

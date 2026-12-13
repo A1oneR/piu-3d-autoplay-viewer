@@ -17,6 +17,10 @@ npm ci
 npm run dev
 ```
 
+On Windows with Chrome installed, double-click `Start-GPU.cmd` or run `npm run dev:gpu` to request the high-performance GPU. Keep the server window open and check the GPU name in the scene settings. This launcher uses a separate Chrome profile. Import your exported footwork JSON, audio and custom VRMs again on first use.
+
+Balanced mode adapts resolution at up to 60 FPS. Eco mode caps playback at 30 FPS and disables dynamic shadows. High quality keeps the original resolution policy. Rendering stops when the paused scene settles.
+
 Open the URL printed in the terminal, usually `http://localhost:5173/`. To check types, build and preview the production site, run
 
 ```sh

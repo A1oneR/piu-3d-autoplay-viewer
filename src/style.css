@@ -113,6 +113,23 @@ h2 { font-size: 14px; letter-spacing: 0.02em; font-weight: 700; }
   gap: 8px; padding: 12px; border-top: 1px solid var(--line); font-size: 12px; color: #d7cbe8;
 }
 .stage-display-controls > div { grid-column: 1 / -1; }
+#partner-controls { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 6px; }
+#partner-controls label { color: #69a7ff; }
+#focus-player, #foot-player { font-size: 12px; min-height: 27px; }
+#foot-player { max-width: 29%; min-width: 0; }
+.focus-player .legend .duo-key { display: none; }
+.focus-player .legend .solo-key { display: inline; }
+.focus-player .legend span:first-child i { background: var(--cyan); }
+.focus-player .legend span:nth-child(2) i { background: var(--rose); }
+#gpu-info { overflow-wrap: anywhere; }
+#gpu-info, #coop-info { color: var(--muted); font-size: 11px; line-height: 1.5; }
+.duo-key, .coop .solo-key, .coop #arrow-palette { display: none; }
+.solo-key { font-weight: inherit; }
+.coop .duo-key { display: inline; }
+.coop:not(.focus-player) .legend span:first-child i { background: #ff4050; }
+.coop:not(.focus-player) .legend span:nth-child(2) i { background: #398aff; }
+.coop span:first-child > .duo-key, .coop .duo-key b:first-child { color: #ff6775; }
+.coop span:nth-child(2) > .duo-key, .coop .duo-key b:nth-child(2) { color: #69a7ff; }
 .stage-display-controls select, .stage-display-controls .tool { min-width: 0; min-height: 30px; padding: 0 5px; }
 .stage-display-controls .tuning { margin-block: 3px; }
 .stage-info { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; font: 10px var(--mono); color: var(--muted); }

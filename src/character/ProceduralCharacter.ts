@@ -13,6 +13,8 @@ const luminous = (color: number) => new MeshStandardMaterial({ color, emissive: 
 const left = luminous(0x59e3d5);
 const right = luminous(0xff829a);
 const pearl = luminous(0xad8cff);
+const playerShells = [0xff4654, 0x428aff].map(color =>
+  new MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.32 }));
 const sole = { height: 0.078, centerX: 0, centerZ: -0.052 };
 
 function group(parent: Group, name: string, x: number, y: number, z: number): Group {
@@ -53,16 +55,16 @@ function capsule(parent: Group, material: Material, radius: number, length: numb
 
 function leg(hips: Group, side: number, accent: Material): Limb {
   const thigh = group(hips, 'Thigh', side * 0.129, -0.025, 0);
-  const shin = group(thigh, 'Shin', 0, -0.445, 0);
-  const foot = group(shin, 'Foot', 0, -0.432, 0);
+  const shin = group(thigh, 'Shin', 0, -0.432, 0);
+  const foot = group(shin, 'Foot', 0, -0.42, 0);
   sphere(thigh, joint, 0, -0.008, 0, 0.086, 0.08, 0.086);
-  capsule(thigh, suit, 0.083, 0.37, 0, -0.216, 0.002).scale.z = 0.87;
-  capsule(thigh, shell, 0.057, 0.258, side * 0.028, -0.203, -0.028).scale.z = 0.8;
+  capsule(thigh, suit, 0.083, 0.357, 0, -0.21, 0.002).scale.z = 0.87;
+  capsule(thigh, shell, 0.057, 0.25, side * 0.028, -0.197, -0.028).scale.z = 0.8;
   sphere(shin, joint, 0, 0, 0, 0.076, 0.071, 0.075);
   sphere(shin, accent, 0, -0.006, -0.055, 0.051, 0.047, 0.022);
-  capsule(shin, suit, 0.068, 0.36, 0, -0.205, 0.006);
-  capsule(shin, shell, 0.05, 0.29, 0, -0.213, -0.034).scale.z = 0.68;
-  box(shin, accent, 0, -0.237, -0.071, 0.024, 0.132, 0.012);
+  capsule(shin, suit, 0.068, 0.348, 0, -0.199, 0.006);
+  capsule(shin, shell, 0.05, 0.282, 0, -0.207, -0.034).scale.z = 0.68;
+  box(shin, accent, 0, -0.23, -0.071, 0.024, 0.128, 0.012);
   sphere(foot, joint, 0, -0.008, -0.016, 0.065, 0.054, 0.076);
   sphere(foot, shell, 0, -0.035, -0.064, 0.071, 0.042, 0.115);
   box(foot, suit, sole.centerX, 0.014 - sole.height, sole.centerZ, 0.138, 0.028, 0.218);
@@ -119,5 +121,13 @@ export class ProceduralCharacter implements Character {
 
   update(pose: BodyPose, delta?: number): void {
     this.rig.update(pose, delta);
+  }
+
+  setPlayer(index?: 0 | 1): void {
+    this.object.traverse(node => {
+      if (node instanceof Mesh && (node.material === shell || playerShells.includes(node.material))) {
+        node.material = index === undefined ? shell : playerShells[index];
+      }
+    });
   }
 }

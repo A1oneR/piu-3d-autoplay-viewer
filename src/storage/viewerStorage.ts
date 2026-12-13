@@ -19,9 +19,12 @@ const footworkKeys = new WeakMap<Chart, string>();
 export const scrollRange = { min: 0.25, max: 8 };
 
 export interface ViewerPreferences {
+  quality: 'balanced' | 'eco' | 'high';
   stageStyle: StageStyle;
   lightChart: boolean;
+  coop: boolean;
   avatar: AvatarSelection;
+  partnerAvatar: AvatarSelection;
   preview?: Preview;
   manualPreview: boolean;
   arcadeLayouts: ArcadeLayouts;
@@ -40,7 +43,7 @@ function readJSON(key: string): unknown {
 
 export function readPreferences(): ViewerPreferences {
   const stored = readJSON(preferencesKey) as (Partial<ViewerPreferences> & { arcadeSide?: string }) | null | undefined;
-  const { avatar, preview, manualPreview, arcadeSide, arcadeDistance, scrollRate, arcadeScrollRate, armTuning, e5CenterScale } = stored ?? {};
+  const { avatar, partnerAvatar, preview, manualPreview, arcadeSide, arcadeDistance, scrollRate, arcadeScrollRate, armTuning, e5CenterScale } = stored ?? {};
   const clamp = (value: unknown, min: number, max: number, fallback: number): number =>
     typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
   const arms = (id: BuiltinAvatar): RelaxedArmTuning => ({
@@ -50,9 +53,12 @@ export function readPreferences(): ViewerPreferences {
   const speed = (value: unknown, fallback: number): number =>
     Math.round(clamp(value, scrollRange.min, scrollRange.max, fallback) * 20) / 20;
   return {
+    partnerAvatar: partnerAvatar === 'vrm' || (typeof partnerAvatar === 'string' && hasBuiltinAvatar(partnerAvatar)) ? partnerAvatar : 'default',
     avatar: avatar === 'vrm' || (typeof avatar === 'string' && hasBuiltinAvatar(avatar)) ? avatar : 'default',
+    quality: stored?.quality === 'high' || stored?.quality === 'eco' ? stored.quality : 'balanced',
     stageStyle: stored?.stageStyle === 'bright' || stored?.stageStyle === 'arcade' ? stored.stageStyle : 'dark',
     lightChart: stored?.lightChart === true,
+    coop: stored?.coop === true,
     preview: preview === 'piu' || preview === 'e5' ? preview : undefined,
     manualPreview: manualPreview === true || (manualPreview === undefined && (preview === 'piu' || preview === 'e5')),
     arcadeLayouts: {
@@ -82,7 +88,7 @@ export function footworkKey(chart: Chart): string {
   // Include explicit source annotations so a different exported JSON keeps its own edits.
   const content = JSON.stringify([chart.sourceTitle ?? chart.title, chart.difficulty, chart.sourceVariant, chart.mode, chart.bpm,
     chart.notes.map(note => [note.time, note.pad, note.type === 'hold' ? note.endTime : null,
-      hasInferredFoot(note) ? null : note.foot, note.footLocked === true])]);
+      hasInferredFoot(note) ? null : note.foot, note.footLocked === true, ...(chart.routine ? [note.player] : [])])]);
   const key = `piu-viewer:footwork:v1:${contentHash(content)}`;
   footworkKeys.set(chart, key);
   return key;
@@ -152,16 +158,16 @@ async function databaseRequest<T>(storeName: string, mode: IDBTransactionMode, o
   } finally { database.close(); }
 }
 
-export async function readLocalAvatar(): Promise<LocalAvatar | undefined> {
+export async function readLocalAvatar(player: 1 | 2 = 1): Promise<LocalAvatar | undefined> {
   try {
-    const record = await databaseRequest(avatarStore, 'readonly', store => store.get(avatarKey)) as Partial<LocalAvatar> | undefined;
+    const record = await databaseRequest(avatarStore, 'readonly', store => store.get(player === 1 ? avatarKey : 'last-import-2')) as Partial<LocalAvatar> | undefined;
     if (record?.blob instanceof Blob && typeof record.name === 'string') return { blob: record.blob, name: record.name };
   } catch { return undefined; }
 }
 
-export async function saveLocalAvatar(file: File): Promise<boolean> {
+export async function saveLocalAvatar(file: File, player: 1 | 2 = 1): Promise<boolean> {
   try {
-    await databaseRequest(avatarStore, 'readwrite', store => store.put({ name: file.name, blob: file }, avatarKey));
+    await databaseRequest(avatarStore, 'readwrite', store => store.put({ name: file.name, blob: file }, player === 1 ? avatarKey : 'last-import-2'));
     return true;
   } catch { return false; }
 }

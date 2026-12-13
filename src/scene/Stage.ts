@@ -15,6 +15,7 @@ import {
 } from './layout';
 import type { Mode, Preview, StageStyle } from './layout';
 import { Room } from './Room';
+import type { ViewerPreferences } from '../storage/viewerStorage';
 import type { Chart } from '../engine/chart';
 import type { HighwaySettings } from '../ui/NoteHighway';
 import { ArcadeDisplay } from './ArcadeDisplay';
@@ -26,7 +27,7 @@ const rail = new MeshStandardMaterial({ color: 0xe31327, metalness: 0.31, roughn
 const railHardware = new MeshStandardMaterial({ color: 0x7c829f, metalness: 0.77, roughness: 0.32 });
 
 const e5Trim = new MeshStandardMaterial({ color: 0x2edbbd, emissive: 0x23bcac, emissiveIntensity: 1.3, metalness: 0.42 });
-const arrowTextures = LANE_COLORS.map((color, pad) => {
+function arrowTexture(color: string, pad: number): CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 128;
   const context = canvas.getContext('2d')!;
@@ -40,7 +41,8 @@ const arrowTextures = LANE_COLORS.map((color, pad) => {
   texture.anisotropy = 8;
   texture.colorSpace = SRGBColorSpace;
   return texture;
-});
+}
+const arrowTextures = LANE_COLORS.map(arrowTexture);
 
 function box(parent: Group, material: MeshStandardMaterial, w: number, h: number, d: number, x: number, y: number, z: number): Mesh {
   const mesh = new Mesh(new BoxGeometry(w, h, d), material);
@@ -63,7 +65,7 @@ function tube(parent: Group, a: Vector3, b: Vector3, radius: number, material: M
 
 type Deck = { object: Group; lamps: MeshStandardMaterial[] };
 
-function addPadGlyph(deck: Group, point: Vector3, pad: number, size: number): Mesh {
+function addPadGlyph(deck: Group, point: Vector3, pad: number, size: number) {
   const glyph = new Mesh(new PlaneGeometry(size, size), new MeshBasicMaterial({
     map: arrowTextures[pad % 5], toneMapped: false, transparent: true,
     depthWrite: false, opacity: 0.91, polygonOffset: true, polygonOffsetFactor: -3,
@@ -215,6 +217,7 @@ export class Stage {
     e5: { single: e5Deck('single'), double: e5Deck('double') },
   };
   private mode: Mode = 'single';
+  private coop = false;
   private preview: Preview = 'piu';
   private measuredWidth = 0;
   private measuredHeight = 0;
@@ -225,6 +228,9 @@ export class Stage {
   private readonly darkStage = new Group();
   private readonly rooms = new Map<StageStyle, Room>();
   private room?: Room;
+  cameraMoving = false;
+  private quality?: ViewerPreferences['quality'];
+  private lastShadow = -Infinity;
   private multiActive = false;
   private resolutionScale = 1;
   private sampleStart = 0;
@@ -244,6 +250,7 @@ export class Stage {
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
+    this.controls.addEventListener('change', () => { this.cameraMoving = true; });
     this.controls.enablePan = false;
     this.controls.minDistance = 2.1;
     this.controls.maxDistance = 9;
@@ -280,6 +287,14 @@ export class Stage {
     this.setMode('single');
   }
 
+  gpuName(): string | undefined {
+    const gl = this.renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    if (!ext) return;
+    const name = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL));
+    return name.replace(/^ANGLE\s*\([^,]+,\s*/, '').replace(/\s*(?:\(0x[\da-f]+\)|Direct3D|, D3D).*$/i, '');
+  }
+
   setStyle(style: StageStyle): void {
     if (this.room) this.scene.remove(this.room.group);
     this.darkStage.visible = style === 'dark';
@@ -304,8 +319,9 @@ export class Stage {
     this.fill.color.set(bright ? 0xd5edff : 0x59cadf);
   }
 
-  setMode(mode: Mode, preview: Preview = this.preview): void {
-    const changed = mode !== this.mode;
+  setMode(mode: Mode, preview: Preview = this.preview, coop = false): void {
+    const changed = mode !== this.mode || this.coop !== coop;
+    this.coop = coop;
     this.mode = mode;
     this.preview = preview;
     for (const [style, decks] of Object.entries(this.decks)) {
@@ -325,7 +341,7 @@ export class Stage {
     if (this.display.object.visible) {
       const targetZ = -0.37 + this.displayFocusOffset();
       this.controls.target.set(0, 1.02, targetZ);
-      this.camera.position.set(-3.1 * scale, 1.02 + 1.52 * scale, 3.32 * scale + targetZ);
+      this.camera.position.set((this.coop ? -1.75 : -3.1) * scale, 1.02 + 1.52 * scale, (this.coop ? 4.15 : 3.32) * scale + targetZ);
     } else {
       this.controls.target.set(0, 0.89, 0);
       this.camera.position.set(-2.57 * scale, 0.89 + 1.52 * scale, -3.48 * scale);
@@ -359,7 +375,8 @@ export class Stage {
   }
 
   setPadActive(padIndex: number, isActive: boolean): void {
-    const lamp = this.decks[this.preview][this.mode].lamps[padIndex];
+    const deck = this.decks[this.preview][this.mode];
+    const lamp = deck.lamps[padIndex];
     if (!lamp) return;
     lamp.emissiveIntensity = isActive ? 2.15 : this.preview === 'piu' ? 0.045 : 0.12;
   }
@@ -370,7 +387,7 @@ export class Stage {
 
   // Use real frame intervals, independent of playback rate. Require sustained
   // headroom before raising resolution again to avoid resizing on transient spikes.
-  private tuneResolution(now: number): void {
+  private tuneResolution(now: number, target: number): void {
     const elapsed = now - this.sampleStart;
     if (elapsed < 1000) {
       this.sampleFrames++;
@@ -379,38 +396,51 @@ export class Stage {
     const fps = (this.sampleFrames + 1) * 1000 / elapsed;
     this.sampleFrames = 0;
     this.sampleStart = now;
-    this.fastWindows = elapsed < 1250 && fps >= 58 ? this.fastWindows + 1 : 0;
-    if (elapsed < 1250 && fps < 48) this.resolutionScale = Math.max(0.7, this.resolutionScale - 0.15);
+    this.fastWindows = elapsed < 1250 && fps >= target * 0.96 ? this.fastWindows + 1 : 0;
+    if (elapsed < 1250 && fps < target * 0.8) this.resolutionScale = Math.max(0.7, this.resolutionScale - 0.15);
     if (this.fastWindows >= 5) {
       this.resolutionScale = Math.min(1, this.resolutionScale + 0.15);
       this.fastWindows = 0;
     }
   }
 
-  render(time: number, active: readonly boolean[], combo: number, now: number): void {
+  render(time: number, active: readonly boolean[], combo: number, now: number, quality: ViewerPreferences['quality']): void {
     const { clientWidth: width, clientHeight: height } = this.container;
     if (width <= 0 || height <= 0) return;
     const multi = !this.multiView.hidden;
     const resized = width !== this.measuredWidth || height !== this.measuredHeight;
-    if (multi !== this.multiActive) {
+    const high = quality === 'high';
+    const eco = quality === 'eco';
+    if (multi !== this.multiActive || quality !== this.quality) {
+      this.quality = quality;
       this.multiActive = multi;
+      const size = high ? (multi ? 1024 : 2048) : (multi ? 768 : 1024);
       const shadow = this.keyLight.shadow;
+      this.keyLight.castShadow = !eco;
       shadow.map?.dispose();
       shadow.map = null;
-      shadow.mapSize.setScalar(multi ? 1024 : 2048);
-      shadow.radius = multi ? 1.5 : 3;
+      shadow.mapSize.setScalar(size);
+      shadow.radius = size * 3 / 2048;
+      this.lastShadow = -Infinity;
       this.resolutionScale = 1;
       this.sampleStart = now;
       this.sampleFrames = this.fastWindows = 0;
-    } else if (multi) this.tuneResolution(now);
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const ratio = multi ? Math.min(dpr, 1.5) * this.resolutionScale : dpr;
+    } else if (multi || !high) this.tuneResolution(now, eco ? 30 : 60);
+    // Reuse the light-space depth map across cameras and between frames.
+    const refreshShadow = !eco && (high || now - this.lastShadow >= 32);
+    this.renderer.shadowMap.autoUpdate = refreshShadow;
+    if (refreshShadow) this.lastShadow = now;
+    const dpr = window.devicePixelRatio || 1;
+    const cap = high ? (multi ? 1.5 : 2) : eco ? 1 : (multi ? 1 : 1.25);
+    const budget = high ? Infinity : eco ? 650000 : 1500000;
+    const ratio = Math.min(dpr, cap, Math.sqrt(budget / (width * height))) * this.resolutionScale;
     if (resized || this.renderer.getPixelRatio() !== ratio) {
       this.measuredWidth = width;
       this.measuredHeight = height;
       this.renderer.setDrawingBufferSize(width, height, ratio);
       if (resized) this.fitCamera(width / height);
     }
+    this.cameraMoving = false;
     this.controls.enabled = !multi;
     if (this.display.object.visible || multi) this.display.render(time, active, combo);
     if (multi) return this.renderAngles(width, height);
@@ -449,7 +479,7 @@ export class Stage {
         } else {
           const rear = i === 0;
           const z = rear && visible ? -0.33 + offset : 0.04;
-          camera.position.set(rear ? -2.75 : -2.22, rear ? 2.22 : 1.93, z + (rear ? 3.81 : -4.03));
+          camera.position.set(rear ? -2.75 : this.coop ? 0 : -2.22, rear ? 2.22 : 1.93, z + (rear ? 3.81 : this.coop ? -4.6 : -4.03));
           camera.lookAt(0, display.visible ? 0.92 : 0.86, z);
           const minAspect = (double ? 1.10 : 0.78) + (display.visible ? 0.3 - offset : 0);
           const framing = display.visible ? (double ? 0.81 : 0.88) / (1 + Math.max(0, -offset) * 0.3) : 1;

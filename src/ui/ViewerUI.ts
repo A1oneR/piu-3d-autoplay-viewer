@@ -663,11 +663,11 @@ export class ViewerUI {
     }
   }
 
-  setFootwork(chart: Chart, preview: Preview, focus: number): void {
+  setFootwork(chart: Chart, preview: Preview, focus: number, demoRoutine = false): void {
     this.root.classList.toggle('coop', !!chart.coop);
     this.layoutEditor.setMode(chart.coop ? 'double' : chart.mode);
     byId<HTMLSelectElement>(this.root, 'coop').value = chart.coop ? 'duo' : 'solo';
-    byId<HTMLSelectElement>(this.root, 'coop').disabled = !!chart.routine;
+    byId<HTMLSelectElement>(this.root, 'coop').disabled = !!chart.routine && !demoRoutine;
     byId(this.root, 'partner-controls').hidden = !chart.coop;
     this.root.classList.toggle('focus-player', !!focus);
     for (const id of ['focus-player', 'foot-player']) {

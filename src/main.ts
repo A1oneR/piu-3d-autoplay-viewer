@@ -6,6 +6,7 @@ import { ProceduralCharacter } from './character/ProceduralCharacter';
 import type { VrmCharacterAdapter } from './character/VrmCharacterAdapter';
 import { builtinAvatars, loadBuiltinAvatarData } from './character/avatars';
 import type { AvatarSelection, BuiltinAvatar } from './character/avatars';
+import coopData from './assets/yc2-coop.json';
 import { demoChart } from './engine/demo';
 import { e5Footwork } from './engine/e5Footwork';
 import { parseChart } from './engine/parseChart';
@@ -46,7 +47,11 @@ interface ChartEntry {
 type PlaybackResume = { media: PlaybackMedia; checkpoint?: PlaybackCheckpoint; mode?: Mode };
 
 const charts = { single: demoChart('single'), double: demoChart('double') };
+const coopDemo = parseChart(coopData, 'yc2-coop.json').chart;
 const preferences = readPreferences();
+let soloDemoMode: Mode = 'single';
+const demoFor = (mode: Mode) => preferences.coop ? coopDemo : charts[mode];
+const isDemo = (chart: Chart) => chart === coopDemo || chart === charts[chart.mode];
 let tuningPlayer: 1 | 2 = 1;
 
 async function loadLocalModel(file: Blob, owner: 1 | 2): Promise<VrmCharacterAdapter> {
@@ -83,7 +88,7 @@ let currentEntry: ChartEntry = { chart: charts.single };
 let currentAudio: File | undefined;
 let demoAudioCleared = false;
 let demoAudioToken = 0;
-let demoAudioBuffer: AudioBuffer | undefined;
+let demoAudioChart: Chart | undefined;
 let demoAudioPromise: Promise<AudioBuffer | undefined> | undefined;
 const DEMO_AUDIO_LABEL = 'Neon Footwork (140 BPM Trance)';
 let playbackMedia: PlaybackMedia | undefined;
@@ -169,6 +174,11 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
   mode: switchMode,
   coop: coop => {
     rememberPreferences({ coop });
+    if (isDemo(currentEntry.chart)) {
+      if (coop) soloDemoMode = player.chart.mode;
+      loadDemo(soloDemoMode);
+      return;
+    }
     applyFootwork(visualChart);
   },
   preview: style => {
@@ -221,17 +231,7 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
   },
   partner: (selection, file) => { void changePartner(selection, file); },
   character: selection => { void changeAvatar(selection); },
-  demo: () => {
-    ++loads.chart;
-    demoAudioCleared = false;
-    ui.cancelSscChoice();
-    delete imported[player.chart.mode];
-    ++loads.audio;
-    assignAudio();
-    applyChart({ chart: charts[player.chart.mode] });
-    void rememberPlayback();
-    ui.message('内置 Demo 已就绪');
-  },
+  demo: () => loadDemo(currentEntry.chart === coopDemo ? soloDemoMode : player.chart.mode),
   resetCamera: () => stage?.resetCamera(),
   clearAudio: () => {
     clearAudio();
@@ -274,7 +274,7 @@ try {
 }
 
 motion.setE5CenterScale(appliedCenterScale);
-applyChart({ chart: charts.single });
+applyChart({ chart: demoFor('single') });
 const restoringPlayback = restorePlayback();
 window.addEventListener('pagehide', () => checkpointPlayback());
 document.addEventListener('visibilitychange', () => { if (document.hidden) checkpointPlayback(); });
@@ -372,7 +372,11 @@ async function play(): Promise<void> {
   if (starting) return;
   starting = true;
   try {
-    if (isDemoAudioActive() && !demoAudioCleared && !player.hasAudio) await syncDemoAudio();
+    if (isDemoAudioActive() && !demoAudioCleared && !player.hasAudio) {
+      const entry = currentEntry;
+      await syncDemoAudio();
+      if (currentEntry !== entry) return;
+    }
     if (player.time >= player.duration) {
       motion.reset();
       duo?.reset();
@@ -391,6 +395,7 @@ function applyChart(entry: ChartEntry, keepTimeline = false): void {
   if (!keepTimeline) resumeAfterScrub = false;
   player.setChart(chart, keepTimeline);
   currentEntry = entry;
+  if (chart === coopDemo && !preferences.manualPreview && chart.preview) preview = chart.preview;
   currentSsc = ssc;
   showPreview(chart);
   ui.setSscDifficulty(ssc?.source.file.difficulties, ssc?.index, ssc?.source.file.format);
@@ -405,14 +410,13 @@ function checkpointPlayback(): boolean {
 
 async function rememberPlayback(touch = false): Promise<boolean> {
   const files = currentEntry.files ?? noChartFiles;
-  if (!playbackMedia && !files.length && !currentAudio) return true;
   const mode = player.chart.mode;
   if (!touch && playbackMedia && playbackMedia.charts === files && playbackMedia.audio === currentAudio
     && playbackMedia.mode === mode) {
     const checkpoint = checkpointPlayback();
     return (await mediaWrite) && checkpoint;
   }
-  const id = currentEntry.songId ?? `demo-piu-${mode}`;
+  const id = currentEntry.songId ?? (currentEntry.chart === coopDemo ? 'demo-yc2-coop' : `demo-piu-${mode}`);
   const media: PlaybackMedia = { id, charts: files, audio: currentAudio, mode, title: player.chart.title, openedAt: Date.now() };
   playbackMedia = media;
   const checkpoint = checkpointPlayback();
@@ -429,7 +433,10 @@ async function restorePlayback(): Promise<void> {
   const media = await readPlaybackMedia();
   if (!media || chart !== loads.chart || audio !== loads.audio) return;
   const checkpoint = readCheckpoint(media.id);
-  if (!media.charts.length) applyChart({ chart: charts[media.mode] });
+  if (!media.charts.length) {
+    const demo = media.id === 'demo-yc2-coop' ? coopDemo : demoFor(media.mode);
+    applyChart({ chart: demo });
+  }
   const files = media.audio ? [...media.charts, media.audio] : media.charts;
   await loadFiles(files, { media, checkpoint });
 }
@@ -454,7 +461,7 @@ async function openRecent(id: string, mode?: Mode): Promise<void> {
 function showPreview(chart: Chart, current?: Chart): void {
   refreshFootwork(chart, current);
   manualPads.fill(false);
-  ui.setChart(chart, chart === charts[chart.mode], preview);
+  ui.setChart(chart, isDemo(chart), preview);
 }
 
 function chartFootEdits(chart: Chart): Map<number, Foot | null> {
@@ -554,7 +561,7 @@ function updateEditor(): void {
   highway.focusPlayer = !!focusPlayer;
   highway.setChart(focusPlayer ? { ...view, coop: false } : view, preview);
   focusWindows = focusPlayer ? new PlaybackEngine(view) : undefined;
-  ui.setFootwork(view, preview, focusPlayer);
+  ui.setFootwork(view, preview, focusPlayer, currentEntry.chart === coopDemo);
   syncModelTuning();
 }
 
@@ -635,6 +642,18 @@ function exportFootwork(): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+function loadDemo(mode: Mode): void {
+  ++loads.chart;
+  ++loads.audio;
+  demoAudioCleared = false;
+  ui.cancelSscChoice();
+  assignAudio();
+  if (!preferences.coop) delete imported[mode];
+  applyChart({ chart: demoFor(mode) });
+  void rememberPlayback(true);
+  ui.message('内置 Demo 已就绪');
+}
+
 function switchMode(mode: Mode): void {
   if (mode === player.chart.mode) return;
   const remembered = imported[mode];
@@ -651,7 +670,7 @@ function switchMode(mode: Mode): void {
     void openRecent(remembered.songId, mode);
     return;
   }
-  applyChart(remembered ?? { chart: charts[mode] });
+  applyChart(remembered ?? { chart: demoFor(mode) });
   void rememberPlayback();
   ui.message(remembered ? `已切换到 ${remembered.chart.title}` : '内置 Demo 已就绪');
 }
@@ -804,29 +823,18 @@ async function changeAvatar(selection: AvatarSelection): Promise<void> {
 }
 
 function isDemoAudioActive(): boolean {
-  return currentEntry.chart === charts[currentEntry.chart.mode] && !currentAudio;
+  return isDemo(currentEntry.chart) && !currentAudio;
 }
 
-function loadDemoAudioBuffer(): Promise<AudioBuffer | undefined> {
-  if (demoAudioBuffer) return Promise.resolve(demoAudioBuffer);
-  if (demoAudioPromise) return demoAudioPromise;
-  demoAudioPromise = (async () => {
-    try {
-      const { default: dataUrl } = await import('./assets/neon-footwork-demo.mp3?inline');
-      const comma = dataUrl.indexOf(',');
-      const base64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
-      const binary = atob(base64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
-      const decoded = await player.decodeAudio(bytes.buffer);
-      demoAudioBuffer = decoded;
-      return decoded;
-    } catch {
-      demoAudioPromise = undefined;
-      return undefined;
-    }
-  })();
-  return demoAudioPromise;
+async function decodeDemo(coop: boolean): Promise<AudioBuffer> {
+  // Keep audio in lazy JS modules so download managers cannot intercept playback.
+  const { default: dataUrl } = coop
+    ? await import('./assets/yc2-coop.mp3?inline')
+    : await import('./assets/neon-footwork-demo.mp3?inline');
+  const binary = atob(dataUrl.slice(dataUrl.indexOf(',') + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return player.decodeAudio(bytes.buffer);
 }
 
 async function syncDemoAudio(): Promise<void> {
@@ -838,10 +846,21 @@ async function syncDemoAudio(): Promise<void> {
     }
     return;
   }
-  const buffer = await loadDemoAudioBuffer();
+  const chart = currentEntry.chart;
+  const coop = chart === coopDemo;
+  if (!demoAudioPromise || (demoAudioChart === coopDemo) !== coop) {
+    if (player.hasAudio) assignAudio();
+    demoAudioChart = chart;
+    demoAudioPromise = decodeDemo(coop).catch(() => undefined);
+  }
+  const buffer = await demoAudioPromise;
+  if (!buffer && token === demoAudioToken) {
+    demoAudioPromise = undefined;
+    ui.message('Demo 音频加载失败', true);
+  }
   if (token !== demoAudioToken || !isDemoAudioActive() || demoAudioCleared || !buffer) return;
   if (!player.hasAudio) player.setAudio(buffer);
-  ui.setAudio(DEMO_AUDIO_LABEL);
+  ui.setAudio(coop ? '朝你大胯捏一把 · 毛家超 / 马丽波' : DEMO_AUDIO_LABEL);
 }
 
 function clearAudio(): void {

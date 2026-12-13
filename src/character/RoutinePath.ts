@@ -61,19 +61,19 @@ class ClearanceStep {
     }
   }
 
-  move(point: Vector3, time: number, plane: Plane, side: number): void {
+  move(point: Vector3, time: number, plane: Plane, side: number, free: number): void {
     const rest = this.rests[upperBound(this.rests, time, step => step.start) - 1];
     if (rest && time < rest.end) {
       const elapsed = Math.min(time - rest.start, rest.end - time);
       point.addScaledVector(rest.offset, MathUtils.smoothstep(elapsed, 0, 0.31));
     }
-    point.addScaledVector(plane.normal, side * Math.max(0, 0.15 - side * plane.distanceToPoint(point)));
+    point.addScaledVector(plane.normal, free * side * Math.max(0, 0.15 - side * plane.distanceToPoint(point)));
   }
 
   // Use the same five chart-time samples even when paused, seeking or looping.
-  sample(plane: Plane, side: number, time: number, index: number): void {
+  sample(plane: Plane, side: number, time: number, index: number, free: number): void {
     this.base.copy(this.point);
-    this.move(this.point, time, plane, side);
+    this.move(this.point, time, plane, side, free);
     this.point.sub(this.base);
     if (index > -2) {
       const distance = this.previous.distanceTo(this.point);
@@ -83,7 +83,7 @@ class ClearanceStep {
   }
 
   lift(foot: Vector3, floor: number, free: number, height: number): void {
-    const arc = Math.min(0.057, height * 0.58) * free * (1 - Math.exp(-this.travel / 0.08));
+    const arc = Math.min(0.065, height * 0.62) * Math.sqrt(free) * (1 - Math.exp(-this.travel / 0.035));
     foot.y = Math.max(foot.y, floor + arc);
   }
 }
@@ -119,7 +119,8 @@ export class RoutinePath {
       if (until > prev.time && until < time) this.frames.push({ ...prev, time: until });
       const points: Vector3[][] = [[], []];
       for (const note of held) {
-        if (note.type === 'hold' && note.endTime > time) points[note.player! - 1].push(pads[note.pad]);
+        // The releasing shoe is still planted when the next row arrives.
+        if (note.type === 'hold' && note.endTime >= time) points[note.player! - 1].push(pads[note.pad]);
         else held.delete(note);
       }
       while (chart.notes[i]?.time === time) {
@@ -127,6 +128,14 @@ export class RoutinePath {
         points[note.player! - 1].push(pads[note.pad]);
         if (note.type === 'hold') held.add(note);
       }
+      // A row often describes just one foot. Reserve the other shoe's
+      // planned position too when both stances can share a clear corridor.
+      const stance = this.controllers.map(controller => {
+        const feet = [new Vector3(), new Vector3()];
+        controller.stanceAt(time, this.target, feet[0], feet[1]);
+        return feet;
+      });
+      const full = points.map((row, i) => row.concat(stance[i]));
       for (const [player, row] of points.entries()) {
         if (row.length) last[player] = row[0];
         else row.push(last[player]);
@@ -138,13 +147,17 @@ export class RoutinePath {
       for (let k = -36; k < 36; k++) {
         const delta = k * Math.PI / 36;
         const n = this.normal.set(Math.cos(angle + delta), 0, Math.sin(angle + delta));
-        const lo = Math.min(...points[0].map(p => p.dot(n)));
-        const hi = Math.max(...points[1].map(p => p.dot(n)));
+        const wideLo = Math.min(...full[0].map(p => p.dot(n)));
+        const wideHi = Math.max(...full[1].map(p => p.dot(n)));
+        const reserve = wideLo - wideHi >= 0.32;
+        const lo = reserve ? wideLo : Math.min(...points[0].map(p => p.dot(n)));
+        const hi = reserve ? wideHi : Math.max(...points[1].map(p => p.dot(n)));
         const gap = lo - hi;
-        const score = Math.min(0.44, gap) - delta ** 2 * 0.12 - Math.max(0, 0.32 - gap) * 8;
+        const score = Math.min(0.44, gap) - delta ** 2 * 0.12 - Math.max(0, 0.32 - gap) * 8
+          + (reserve ? 0.25 : 0);
         if (score <= best) continue;
         best = score;
-        frame = { time, angle: angle + delta, offset: (lo + hi) / 2, points };
+        frame = { time, angle: angle + delta, offset: (lo + hi) / 2, points: reserve ? full : points };
       }
       angle = frame.angle;
       this.frames.push(frame);
@@ -200,7 +213,9 @@ export class RoutinePath {
       for (const foot of [pose.leftFoot, pose.rightFoot]) {
         const close = 1 - MathUtils.smoothstep(plane.distanceToPoint(foot), 0.22, 0.48);
         foot.y -= (foot.y - this.floor) * 0.46 * close * space;
-        (foot === pose.leftFoot ? left : right).move(foot, time, plane, 1);
+        const controller = this.controllers[index];
+        if (foot === pose.leftFoot) left.move(foot, time, plane, 1, controller.clearanceLeft);
+        else right.move(foot, time, plane, 1, controller.clearanceRight);
       }
       // Average the safe route in chart time, so the torso starts moving
       // before a pass and keeps its momentum through a rapid hold release.
@@ -213,8 +228,8 @@ export class RoutinePath {
         const corridor = this.corridorAt(t);
         const target = controller.stanceAt(t, this.target, left.point, right.point);
         if (Math.abs(sample) <= 2) {
-          left.sample(corridor, side, t, sample);
-          right.sample(corridor, side, t, sample);
+          left.sample(corridor, side, t, sample, controller.aheadClearanceLeft);
+          right.sample(corridor, side, t, sample, controller.aheadClearanceRight);
         }
         const distance = side * corridor.distanceToPoint(target);
         target.addScaledVector(corridor.normal, side * Math.max(0, 0.38 - distance));

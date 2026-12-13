@@ -38,6 +38,11 @@ function readRoutine() {
   return convertSsc(song,selection).chart;
 }
 const routine = readRoutine();
+const bundled = source ? undefined : parseChart(
+  JSON.parse(readFileSync(new URL('../src/assets/yc2-coop.json', import.meta.url), 'utf8')), 'yc2-coop.json').chart;
+if (bundled) assert(bundled.routine && bundled.notes.length === 990);
+const routineFps = Number(process.env.COOP_FPS ?? 120);
+assert(Number.isFinite(routineFps) && routineFps >= 30);
 assert(routine.routine, 'Missing Co-op player assignments');
 const restored = parseChart(JSON.parse(JSON.stringify(routine)), 'test.json').chart;
 assert.deepEqual(restored.notes,routine.notes);
@@ -107,6 +112,7 @@ const conflicts = {};
 const pelvisPeaks = {};
 const kneePeaks = {};
 const floorTravel = {};
+const horizontalPeaks = {};
 // Measure uninterrupted travel within 8 mm of the stage. Log the worst
 // segment per style, including short slides outside the original report.
 function trackShoe(state, point, height, style, time, player, foot) {
@@ -154,11 +160,12 @@ for (const style of ['piu','e5']) {
   }
   const dancers = [new ProceduralCharacter(), new ProceduralCharacter()];
   const charts = [demoChart('single'), demoChart('double'), ...Array.from({length:12},(_,i)=>stress(i)), routine];
+  if (bundled) charts.push(bundled);
   for (const [index, chart] of charts.entries()) {
     const coop = new CoopMotion(chart, style);
     const first = playerChart(chart,0);
     const solo = new MotionController(first, style);
-    const fps = index < 2 || chart.routine ? 120 : [30,60,90][index % 3];
+    const fps = chart.routine ? routineFps : index < 2 ? 120 : [30,60,90][index % 3];
     const tuning = { ...defaultTuning, lift: index > 6 && !chart.routine ? 0.24 : 0.11 };
     const previous = [new Vector3(),new Vector3()];
     const lastKnee = new Map();
@@ -172,10 +179,14 @@ for (const style of ['piu','e5']) {
         const dancer = dancers[i];
         dancer.update(pose,1/fps);
         const rig = dancer.rig;
-        if (chart.routine) {
+        if (chart.routine && (!bundled || chart === bundled)) {
           trackShoe(shoes[i * 2], pose.leftFoot, height, style, t, i+1, 'L');
           trackShoe(shoes[i * 2+1], pose.rightFoot, height, style, t, i+1, 'R');
           const speed = previous[i].distanceTo(rig.hipPosition) * fps;
+          const horizontal = Math.hypot(previous[i].x - rig.hipPosition.x, previous[i].z - rig.hipPosition.z) * fps;
+          if (frame && horizontal > (horizontalPeaks[style]?.speed ?? 0)) {
+            horizontalPeaks[style] = { speed: horizontal, time: t, player: i + 1 };
+          }
           if (frame && speed > (pelvisPeaks[style]?.speed ?? 0)) {
             pelvisPeaks[style] = { speed, time: t, player: i + 1 };
           }
@@ -248,7 +259,12 @@ for (const style of ['piu','e5']) {
     }
   }
 }
-console.log({frames,hits,landings,collisions,worst,where,error,soloTravel,duoTravel,pelvisPeaks,kneePeaks,floorTravel,conflicts});
+console.log({routineFps,frames,hits,landings,collisions,worst,where,error,soloTravel,duoTravel,pelvisPeaks,horizontalPeaks,kneePeaks,floorTravel,conflicts});
+if (bundled) for (const style of ['piu','e5']) {
+  assert((floorTravel[style]?.distance ?? 0) < 0.02, style + ' prolonged floor slide');
+  assert(horizontalPeaks[style].speed < 2, style + ' abrupt lateral avoidance');
+  assert(pelvisPeaks[style].speed < 2.5, style + ' abrupt pelvis movement');
+}
 assert.equal(collisions,0);
 assert(error < 0.001);
 assert(duoTravel > soloTravel);

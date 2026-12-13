@@ -94,6 +94,8 @@ export class MotionController {
   // Read the planned stance without advancing pose smoothing or the IK state.
   get clearanceLeft(): number { return this.left.free ?? 0; }
   get clearanceRight(): number { return this.right.free ?? 0; }
+  get aheadClearanceLeft(): number { return this.aheadLeft.free ?? 0; }
+  get aheadClearanceRight(): number { return this.aheadRight.free ?? 0; }
 
   stanceAt(time: number, out: Vector3, left: Vector3, right: Vector3): Vector3 {
     this.planner.sample('L', time, 0, this.aheadLeft);

@@ -308,7 +308,17 @@ export class KinematicRig {
 
     // When spreading wide, lower the pelvis just enough to keep the ankles inside both leg arcs.
     const kneeClearance = MathUtils.lerp(0.008, 0.0015, pose.resting);
-    const ceiling = Math.min(this.hipCeiling(this.ll, kneeClearance), this.hipCeiling(this.rl, kneeClearance), this.hipPosition.y);
+    const leftLimit = this.hipCeiling(this.ll, kneeClearance);
+    const rightLimit = this.hipCeiling(this.rl, kneeClearance);
+    let ceiling = Math.min(leftLimit, rightLimit, this.hipPosition.y);
+    if (pose.armBoundary) {
+      // Ease into the reach limit instead of abruptly switching support
+      // legs at full extension. The soft minimum never exceeds either leg.
+      const range = 0.085;
+      const soften = (a: number, b: number) =>
+        Math.min(a, b) - Math.max(0, range - Math.abs(a - b)) ** 2 / (4 * range);
+      ceiling = soften(soften(leftLimit, rightLimit), this.hipPosition.y);
+    }
     if (ceiling < this.hipPosition.y) {
       this.hipPosition.y = Math.max(0.34, ceiling);
       hips.parent!.worldToLocal(hips.position.copy(this.hipPosition));

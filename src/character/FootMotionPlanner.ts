@@ -171,12 +171,12 @@ function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3
   const pads = (preview === 'piu' ? PAD_POSITIONS : E5_PADS)[chart.mode];
   const landings = pads.map((_, index) => landingOutline(preview, chart.mode, index, 0.054, centerScale));
   const edges = pads.map((_, index) => landingOutline(preview, chart.mode, index, 0.026, centerScale));
-  const place = (foot: Foot, from: Vector3, pad: number, pair?: [number, number], support?: Vector3): Placement => {
+  const place = (foot: Foot, from: Vector3, pad: number, pair?: [number, number], support?: Vector3, anchored = false): Placement => {
     if (!pair) {
       const point = nearestOnPanel(from, landings[pad], pads[pad].y);
-      // Use the full pad in co-op instead of shuffling between the nearest edges.
-      // Keep bracket pivots and already planted feet on their contact points.
-      if (chart.routine) point.copy(pads[pad]);
+      // Keep long support holds centred while the partner passes nearby.
+      // A stable inset on shorter steps reduces the reach at wide landings.
+      if (chart.routine) point.copy(pads[pad]).lerp(pads[pad < 5 ? 2 : 7], anchored ? 0 : 0.18);
       else if (coop && point.distanceToSquared(from) > 0.0001) point.lerp(pads[pad], 0.86);
       if (support && !chart.routine) spaceLanding(point, pads[pad], landings[pad], support, foot);
       // Estimate the stance from both the contact and the intended key, even on adjacent edges.
@@ -207,7 +207,8 @@ function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3
     const next = events[foot][processed[foot]];
     const support = preview === 'e5' && !event.pair && !pivot && !settling
       ? supportAt(time, idle[other], pads, steps[other].at(-1), events[other][processed[other]]) : undefined;
-    const contact = place(foot, previous?.rest.point ?? idle[foot], event.pads[0], event.pair, support);
+    const anchored = release - time >= 0.65;
+    const contact = place(foot, previous?.rest.point ?? idle[foot], event.pads[0], event.pair, support, anchored);
     const pad = event.pads[0];
     const prior = events[foot][processed[foot] - 2];
     const before = events[other][processed[other] - 1];
@@ -250,7 +251,7 @@ function contactSteps(chart: Chart, preview: Preview, idle: Record<Foot, Vector3
     const repeatedPair = event.pair && next?.pair?.[0] === event.pair[0] && next.pair[1] === event.pair[1]
       && next.pivot && next.time - time <= 0.18;
     const keepPair = event.pair && (repeatedPair || release - time <= 0.11);
-    const rest = held.length && !keepPair ? place(foot, contact.point, held[0], bracketPair(held, preview)) : contact;
+    const rest = held.length && !keepPair ? place(foot, contact.point, held[0], bracketPair(held, preview), undefined, anchored) : contact;
     if (rest.yaw === undefined) rest.yaw = settling ? previous?.rest.yaw : contact.yaw;
     if (settling && previous) {
       const mix = settleProgress(previous, time);
@@ -282,7 +283,9 @@ export class FootMotionPlanner {
   private readonly steps: Record<Foot, Step[]>;
   private readonly idle: Record<Foot, Vector3>;
 
+  private readonly routine: boolean;
   constructor(chart: Chart, private readonly preview: Preview = 'piu', centerScale = 1, private readonly coop = false) {
+    this.routine = !!chart.routine;
     const pads = (preview === 'piu' ? PAD_POSITIONS : E5_PADS)[chart.mode];
     this.idle = { L: pads[chart.mode === 'single' ? 0 : 4], R: pads[chart.mode === 'single' ? 4 : 5] };
     if (chart.routine) {
@@ -796,6 +799,11 @@ export class FootMotionPlanner {
     const followsTap = prev && !prev.settling && prev.release === prev.land;
     const repeatLift = followsTap ? (interval <= 0.68 ? 0.38 : distance < 0.025 ? 0.25 : 0) : 0;
     let depart = next.swingStart ?? departure(next, prev, distance, pivot);
+    // Give a cross-deck transfer more flight time when the chart permits.
+    if (this.routine && prev && !pivot && !next.swingStart && distance > 0.68) {
+      const lead = Math.min(0.41, 0.32 + (distance - 0.68) * 0.24);
+      depart = Math.min(depart, Math.max(prev.release, prev.land + 0.035, next.land - lead));
+    }
     // A longer cooperative stride must not steal time from an active hold.
     if (this.coop && prev && !pivot && prev.release > prev.land && next.land > prev.release) {
       depart = Math.max(depart, prev.release);
@@ -814,6 +822,7 @@ export class FootMotionPlanner {
       const swing = MathUtils.clamp(lateral / 0.38, -1, 1);
       out.thighSwing = swing * verticalArc;
       lateralLead = lateralAdvance(lateral) * mix * (1 - mix);
+      if (this.routine) lateralLead *= 1 - MathUtils.smoothstep(distance, 0.55, 0.95);
     }
     out.stance.lerp(next.stance, mix);
     out.point.lerp(next.point, mix);
@@ -843,8 +852,9 @@ export class FootMotionPlanner {
     }
     out.bracket += (Number(next.yaw !== undefined) - out.bracket) * mix;
     if (pivot) return;
-    const stride = Math.max(repeatLift, Math.min(1.15, distance * 2.7));
-    out.point.y += lift * stride * verticalArc ** 1.5;
+    const shortStep = this.routine && distance > 0.01 ? 0.38 : 0;
+    const stride = Math.max(shortStep, repeatLift, Math.min(1.15, distance * 2.7));
+    out.point.y += lift * stride * verticalArc ** (this.routine ? 1.2 : 1.5);
     out.support = 1 - verticalArc * Math.min(0.88, stride);
   }
 }

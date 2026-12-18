@@ -237,8 +237,8 @@ export class Stage {
   private sampleFrames = 0;
   private fastWindows = 0;
 
-  constructor(private readonly container: HTMLElement, settings: HighwaySettings) {
-    this.display = new ArcadeDisplay(settings, this.multiView.querySelector<HTMLCanvasElement>('#multi-score')!);
+  constructor(private readonly container: HTMLElement, settings: HighwaySettings, onDisplayDirty?: () => void) {
+    this.display = new ArcadeDisplay(settings, this.multiView.querySelector<HTMLCanvasElement>('#multi-score')!, onDisplayDirty);
     this.renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;

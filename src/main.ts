@@ -23,8 +23,8 @@ import { NoteHighway } from './ui/NoteHighway';
 import type { HighwaySettings } from './ui/NoteHighway';
 import { ViewerUI } from './ui/ViewerUI';
 import { localModelId, readModelTuning, saveModelTuning } from './storage/viewerStorage';
-import { contentHash, footworkKey, readCheckpoint, readFootwork, readLocalAvatar, readPlaybackMedia, readPreferences, readRecentImports,
-  reuseFootworkKey, saveCheckpoint, saveFootwork, saveLocalAvatar, savePlaybackMedia, savePreferences } from './storage/viewerStorage';
+import { contentHash, footworkKey, readCheckpoint, readDancerStudioProfile, readFootwork, readLocalAvatar, readPlaybackMedia, readPreferences, readRecentImports,
+  reuseFootworkKey, saveCheckpoint, saveDancerStudioProfile, saveFootwork, saveLocalAvatar, savePlaybackMedia, savePreferences } from './storage/viewerStorage';
 import type { PlaybackCheckpoint, PlaybackMedia, ViewerPreferences } from './storage/viewerStorage';
 
 interface SscSource {
@@ -49,6 +49,7 @@ type PlaybackResume = { media: PlaybackMedia; checkpoint?: PlaybackCheckpoint; m
 const charts = { single: demoChart('single'), double: demoChart('double') };
 const coopDemo = parseChart(coopData, 'yc2-coop.json').chart;
 const preferences = readPreferences();
+const initialDsProfile = readDancerStudioProfile();
 let soloDemoMode: Mode = 'single';
 const demoFor = (mode: Mode) => preferences.coop ? coopDemo : charts[mode];
 const isDemo = (chart: Chart) => chart === coopDemo || chart === charts[chart.mode];
@@ -113,7 +114,8 @@ const manualPads = Array<boolean>(10).fill(false);
 const active = manualPads.slice();
 const loads = { chart: 0, audio: 0, vrm: 0 };
 const highwaySettings: HighwaySettings = {
-  palette: 'keys', scrollMode: preferences.scrollMode, scrollRate: preferences.scrollRate, arcadeScrollRate: preferences.arcadeScrollRate, arcadeLayouts: preferences.arcadeLayouts,
+  palette: 'keys', scrollMode: preferences.scrollMode, scrollRate: preferences.scrollRate, arcadeScrollRate: preferences.arcadeScrollRate,
+  arcadeStyle: preferences.arcadeStyle, arcadeLayouts: preferences.arcadeLayouts, dancerStudioProfile: initialDsProfile,
 };
 // Let damping and spring bones settle briefly, then leave the last frame
 // on screen. Async chart and avatar changes also wake a paused preview.
@@ -203,6 +205,16 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     highwaySettings.arcadeLayouts = layouts;
     rememberPreferences({ arcadeLayouts: layouts });
   },
+  arcadeStyle: style => {
+    highwaySettings.arcadeStyle = style;
+    rememberPreferences({ arcadeStyle: style });
+    wakePreview();
+  },
+  dancerStudioProfile: profile => {
+    highwaySettings.dancerStudioProfile = profile;
+    saveDancerStudioProfile(profile);
+    wakePreview();
+  },
   lightChart: lightChart => rememberPreferences({ lightChart }),
   quality: quality => rememberPreferences({ quality }),
   stageStyle: stageStyle => {
@@ -257,7 +269,7 @@ const footHighway = new NoteHighway(multiView.querySelector<HTMLCanvasElement>('
   charts.single, highwaySettings, undefined, 'feet');
 
 try {
-  stage = new Stage(ui.stage, highwaySettings);
+  stage = new Stage(ui.stage, highwaySettings, wakePreview);
   const gpu = document.getElementById('gpu-info')!;
   const name = stage.gpuName();
   if (name) {

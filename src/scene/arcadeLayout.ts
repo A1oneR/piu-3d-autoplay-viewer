@@ -5,6 +5,17 @@ export const screenArea = { width: 640, height: 432 };
 export const defaultLaneWidth = { single: 212, double: 480 };
 export const minLaneWidth = { single: 112, double: 224 };
 export const minLaneHeight = 144;
+export type ArcadeStyle = 'classic' | 'dancer-studio';
+export interface DancerStudioProfile {
+  p1Name: string;
+  p2Name: string;
+  p1Avatar?: string;
+  p2Avatar?: string;
+}
+export const defaultDancerStudioProfile: DancerStudioProfile = {
+  p1Name: '1P玩家',
+  p2Name: '2P玩家',
+};
 export interface LaneRect { x: number; y: number; width: number; height: number }
 export type ArcadeLayouts = Record<Mode, LaneRect>;
 

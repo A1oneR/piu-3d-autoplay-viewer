@@ -1,4 +1,4 @@
-import type { ArcadeLayouts } from '../scene/arcadeLayout';
+import type { ArcadeLayouts, ArcadeStyle, DancerStudioProfile } from '../scene/arcadeLayout';
 import type { Preview } from '../scene/layout';
 import { drawPanelArrow, LANE_COLORS, playerColor, PLAYER_COLORS } from '../scene/PanelArrow';
 import { beatAt } from '../engine/timing';
@@ -15,7 +15,9 @@ export interface HighwaySettings {
   scrollMode: ScrollMode;
   scrollRate: number;
   arcadeScrollRate: number;
+  arcadeStyle: ArcadeStyle;
   arcadeLayouts: ArcadeLayouts;
+  dancerStudioProfile: DancerStudioProfile;
 }
 
 interface HighwaySurface {

@@ -1,4 +1,5 @@
 import { ArcadeLayoutEditor, layoutPanel } from './ArcadeLayoutEditor';
+import { AvatarCropDialog, avatarCropDialogMarkup } from './AvatarCropDialog';
 import { bindLanguage, english, feedback, t } from './i18n';
 import { bpmLabel } from '../engine/timing';
 import type { Chart } from '../engine/chart';
@@ -11,6 +12,8 @@ import { brightnessRange, builtinAvatars, hasBuiltinAvatar, relaxedArmLimit } fr
 import type { AvatarSelection, ModelTuning } from '../character/avatars';
 import { ARROWS, PAD_NAMES, arcadeDistanceRange, e5CenterRange } from '../scene/layout';
 import type { StageStyle } from '../scene/layout';
+import type { ArcadeStyle, DancerStudioProfile } from '../scene/arcadeLayout';
+import { defaultDancerStudioProfile } from '../scene/arcadeLayout';
 import type { Mode, Preview } from '../scene/layout';
 import { LoopControls } from './LoopControls';
 import { FootEditor } from './FootEditor';
@@ -39,6 +42,8 @@ type Callbacks = {
   scrollRate: (value: number) => void;
   arcadeScrollRate: (value: number) => void;
   arcadeLayouts: (value: HighwaySettings['arcadeLayouts']) => void;
+  arcadeStyle: (value: ArcadeStyle) => void;
+  dancerStudioProfile: (profile: DancerStudioProfile) => void;
   arcadeDistance: (value: number) => void;
   quality: (value: ViewerPreferences['quality']) => void;
   stageStyle: (value: StageStyle) => void;
@@ -84,6 +89,7 @@ export class ViewerUI {
   private readonly preview: HTMLSelectElement;
   private readonly rig: HTMLSelectElement;
   private readonly layoutEditor: ArcadeLayoutEditor;
+  private readonly avatarCropper: AvatarCropDialog;
   private readonly clock: HTMLElement;
   private readonly combo: HTMLElement;
   private readonly duration: HTMLElement;
@@ -108,8 +114,11 @@ export class ViewerUI {
   private format = 'SSC';
   private scrubbing = false;
 
+  private dsProfile: DancerStudioProfile;
+
   constructor(private readonly root: HTMLElement, tuning: Tuning, private readonly callbacks: Callbacks,
-    display: Pick<HighwaySettings, 'arcadeLayouts' | 'scrollMode' | 'scrollRate' | 'arcadeScrollRate'> & { lightChart: boolean; quality: ViewerPreferences['quality']; stageStyle: StageStyle; arcadeDistance: number; e5CenterScale: number }) {
+    display: Pick<HighwaySettings, 'arcadeLayouts' | 'arcadeStyle' | 'dancerStudioProfile' | 'scrollMode' | 'scrollRate' | 'arcadeScrollRate'> & { lightChart: boolean; quality: ViewerPreferences['quality']; stageStyle: StageStyle; arcadeDistance: number; e5CenterScale: number }) {
+    this.dsProfile = { ...display.dancerStudioProfile };
     root.innerHTML = `
       <div class="app-shell">
         <header class="topbar">
@@ -215,6 +224,33 @@ export class ViewerUI {
                   <button id="toggle-arcade" class="tool" type="button" aria-pressed="true">街机屏</button>
                   ${layoutPanel}
                 </div>
+                <label for="arcade-style">街机屏预览</label>
+                <select id="arcade-style" aria-label="街机屏预览样式"><option value="classic">经典街机</option><option value="dancer-studio">Dancer Studio</option></select>
+                <div id="ds-profile-row"${display.arcadeStyle === 'dancer-studio' ? '' : ' hidden'}>
+                  <button type="button" id="ds-profile-open" class="tool" popovertarget="ds-profile-popover">玩家资料</button>
+                  <section id="ds-profile-popover" popover aria-labelledby="ds-profile-heading">
+                    <header><h2 id="ds-profile-heading">Dancer Studio 玩家资料</h2>
+                      <button type="button" class="tool" aria-label="关闭" popovertarget="ds-profile-popover" popovertargetaction="hide">×</button>
+                    </header>
+                    ${([1, 2] as const).map(side => `
+                      <div class="ds-player-card">
+                        <strong>${side}P 玩家</strong>
+                        <div class="ds-avatar-row">
+                          <div class="ds-avatar-preview" data-side="${side}">
+                            <img id="ds-avatar-img-${side}" alt="" hidden>
+                            <span id="ds-avatar-fallback-${side}">${side}P</span>
+                          </div>
+                          <div class="ds-avatar-actions">
+                            <button type="button" id="ds-avatar-pick-${side}" class="tool">选择头像</button>
+                            <button type="button" id="ds-avatar-clear-${side}" class="tool">清除头像</button>
+                            <input id="ds-avatar-file-${side}" type="file" accept="image/*" hidden>
+                          </div>
+                        </div>
+                        <input id="ds-name-${side}" type="text" maxlength="40" placeholder="输入玩家名" aria-label="${side}P 玩家名">
+                      </div>
+                    `).join('')}
+                  </section>
+                </div>
                 <label for="arcade-side">谱道位置</label>
                 <select id="arcade-side" aria-label="街机谱道位置"><option value="left">谱道靠左</option><option value="right">谱道靠右</option><option value="center">谱道居中</option><option value="custom" hidden>自定义</option></select>
                 <div class="tuning">
@@ -303,6 +339,7 @@ export class ViewerUI {
         <div id="foot-rows"></div>
         <footer><span>导出当前难度与脚法</span><button id="foot-export" class="tool primary" type="button">导出 JSON</button></footer>
       </dialog>
+      ${avatarCropDialogMarkup}
     `;
     this.stage = byId(root, 'stage');
     this.highway = byId(root, 'highway');
@@ -367,6 +404,17 @@ export class ViewerUI {
     byId(root, 'ssc-cancel').addEventListener('click', () => this.cancelSscChoice());
     if (window.matchMedia('(max-width: 760px)').matches) this.root.querySelector<HTMLDetailsElement>('.debug-panel > details:last-child')!.open = false;
     this.layoutEditor = new ArcadeLayoutEditor(root, display.arcadeLayouts, callbacks.arcadeLayouts);
+    this.avatarCropper = new AvatarCropDialog(root);
+    const arcadeStyle = byId<HTMLSelectElement>(root, 'arcade-style');
+    const dsProfileRow = byId(root, 'ds-profile-row');
+    arcadeStyle.value = display.arcadeStyle;
+    dsProfileRow.hidden = display.arcadeStyle !== 'dancer-studio';
+    arcadeStyle.addEventListener('change', () => {
+      const nextStyle = arcadeStyle.value as ArcadeStyle;
+      dsProfileRow.hidden = nextStyle !== 'dancer-studio';
+      callbacks.arcadeStyle(nextStyle);
+    });
+    this.bindDancerStudioProfile();
     byId<HTMLSelectElement>(root, 'scroll-mode').value = display.scrollMode;
     this.bindControls(tuning);
     this.bindDrop();
@@ -382,6 +430,66 @@ export class ViewerUI {
       this.updateDifficultyLabel();
       this.stage.querySelector('canvas')?.setAttribute('aria-label', t('可旋转缩放的 3D 踏板舞台'));
     });
+  }
+
+  private bindDancerStudioProfile(): void {
+    const sync = () => {
+      for (const side of [1, 2] as const) {
+        const nameKey = side === 1 ? 'p1Name' : 'p2Name';
+        const avatarKey = side === 1 ? 'p1Avatar' : 'p2Avatar';
+        const nameInput = byId<HTMLInputElement>(this.root, `ds-name-${side}`);
+        if (document.activeElement !== nameInput) nameInput.value = this.dsProfile[nameKey];
+        const avatarUrl = this.dsProfile[avatarKey];
+        const img = byId<HTMLImageElement>(this.root, `ds-avatar-img-${side}`);
+        const fallback = byId(this.root, `ds-avatar-fallback-${side}`);
+        const clearBtn = byId<HTMLButtonElement>(this.root, `ds-avatar-clear-${side}`);
+        if (avatarUrl) {
+          if (img.src !== avatarUrl) img.src = avatarUrl;
+          img.hidden = false;
+          fallback.hidden = true;
+          clearBtn.disabled = false;
+        } else {
+          img.removeAttribute('src');
+          img.hidden = true;
+          fallback.hidden = false;
+          clearBtn.disabled = true;
+        }
+      }
+    };
+    const commit = (patch: Partial<DancerStudioProfile>) => {
+      this.dsProfile = { ...this.dsProfile, ...patch };
+      this.callbacks.dancerStudioProfile(this.dsProfile);
+      sync();
+    };
+    for (const side of [1, 2] as const) {
+      const nameKey = side === 1 ? 'p1Name' : 'p2Name';
+      const avatarKey = side === 1 ? 'p1Avatar' : 'p2Avatar';
+      const fallbackName = side === 1 ? defaultDancerStudioProfile.p1Name : defaultDancerStudioProfile.p2Name;
+      const nameInput = byId<HTMLInputElement>(this.root, `ds-name-${side}`);
+      nameInput.addEventListener('input', () => {
+        const raw = nameInput.value.trim().slice(0, 40);
+        commit({ [nameKey]: raw || fallbackName });
+      });
+      nameInput.addEventListener('blur', () => {
+        const clean = nameInput.value.trim().slice(0, 40) || fallbackName;
+        nameInput.value = clean;
+        commit({ [nameKey]: clean });
+      });
+      const fileInput = byId<HTMLInputElement>(this.root, `ds-avatar-file-${side}`);
+      const dsPopover = byId<HTMLElement>(this.root, 'ds-profile-popover');
+      byId(this.root, `ds-avatar-pick-${side}`).addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files?.[0];
+        fileInput.value = '';
+        if (!file) return;
+        void this.avatarCropper.open(file, side).then(dataUrl => {
+          if (dataUrl) commit({ [avatarKey]: dataUrl });
+          try { if (!dsPopover.matches(':popover-open')) dsPopover.showPopover(); } catch { /* Popover API guard. */ }
+        });
+      });
+      byId(this.root, `ds-avatar-clear-${side}`).addEventListener('click', () => commit({ [avatarKey]: undefined }));
+    }
+    sync();
   }
 
   private bindControls(tuning: Tuning): void {

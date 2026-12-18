@@ -7,8 +7,8 @@ import type { PlaybackSnapshot } from '../engine/PlaybackEngine';
 import type { Mode, Preview } from '../scene/layout';
 import { arcadeDistanceRange, e5CenterRange } from '../scene/layout';
 import type { StageStyle } from '../scene/layout';
-import { laneRect } from '../scene/arcadeLayout';
-import type { ArcadeLayouts } from '../scene/arcadeLayout';
+import { defaultDancerStudioProfile, laneRect } from '../scene/arcadeLayout';
+import type { ArcadeLayouts, ArcadeStyle, DancerStudioProfile } from '../scene/arcadeLayout';
 
 const preferencesKey = 'piu-viewer:preferences:v1';
 const avatarStore = 'avatars';
@@ -28,6 +28,7 @@ export interface ViewerPreferences {
   preview?: Preview;
   manualPreview: boolean;
   arcadeLayouts: ArcadeLayouts;
+  arcadeStyle: ArcadeStyle;
   arcadeDistance: number;
   scrollMode: import('../engine/timing').ScrollMode;
   scrollRate: number;
@@ -103,6 +104,7 @@ export function readPreferences(): ViewerPreferences {
       single: laneRect('single', stored?.arcadeLayouts?.single, arcadeSide === 'right'),
       double: laneRect('double', stored?.arcadeLayouts?.double),
     },
+    arcadeStyle: stored?.arcadeStyle === 'dancer-studio' ? 'dancer-studio' : 'classic',
     arcadeDistance: clamp(arcadeDistance, arcadeDistanceRange.min, arcadeDistanceRange.max, arcadeDistanceRange.initial),
     scrollMode: stored?.scrollMode === 'bpm' ? 'bpm' : 'constant',
     scrollRate: speed(scrollRate, 1),
@@ -115,6 +117,29 @@ export function readPreferences(): ViewerPreferences {
 export function savePreferences(preferences: ViewerPreferences): boolean {
   try {
     localStorage.setItem(preferencesKey, JSON.stringify(preferences));
+    return true;
+  } catch { return false; }
+}
+
+const dsProfileKey = 'piu-viewer:ds-profile:v1';
+
+export function readDancerStudioProfile(): DancerStudioProfile {
+  const stored = readJSON(dsProfileKey) as Partial<DancerStudioProfile> | null | undefined;
+  const cleanName = (val: unknown, fallback: string) =>
+    typeof val === 'string' && val.trim().length > 0 ? val.trim().slice(0, 40) : fallback;
+  const cleanAvatar = (val: unknown) =>
+    typeof val === 'string' && val.startsWith('data:image/') ? val : undefined;
+  return {
+    p1Name: cleanName(stored?.p1Name, defaultDancerStudioProfile.p1Name),
+    p2Name: cleanName(stored?.p2Name, defaultDancerStudioProfile.p2Name),
+    p1Avatar: cleanAvatar(stored?.p1Avatar),
+    p2Avatar: cleanAvatar(stored?.p2Avatar),
+  };
+}
+
+export function saveDancerStudioProfile(profile: DancerStudioProfile): boolean {
+  try {
+    localStorage.setItem(dsProfileKey, JSON.stringify(profile));
     return true;
   } catch { return false; }
 }

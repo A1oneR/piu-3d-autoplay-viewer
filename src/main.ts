@@ -1,3 +1,6 @@
+import { t as tr } from './ui/i18n';
+import { footworkJson, writeLR } from './engine/simfileLR';
+import { downloadFile, ExportLocation, folderFiles, pickFolder, saveBatch } from './storage/exportFolder';
 import './style.css';
 import { MotionController } from './character/MotionController';
 import { CoopMotion } from './character/CoopMotion';
@@ -28,6 +31,7 @@ import { contentHash, footworkKey, readCheckpoint, readDancerStudioProfile, read
 import type { PlaybackCheckpoint, PlaybackMedia, ViewerPreferences } from './storage/viewerStorage';
 
 interface SscSource {
+  parts: (ParsedSimfile & { start: number; location: ExportLocation })[];
   file: SscFile;
   converted: Map<number, ReturnType<typeof convertSsc>>;
 }
@@ -62,6 +66,7 @@ async function loadLocalModel(file: Blob, owner: 1 | 2): Promise<VrmCharacterAda
 const savedLocalAvatar = readLocalAvatar();
 const imported: Partial<Record<Mode, ChartEntry>> = {};
 const player = new PlaybackEngine(charts.single);
+player.setHitSound(preferences.hitSound);
 const motion = new MotionController(charts.single);
 const mannequin = new ProceduralCharacter(readModelTuning(1, 'default'));
 const partnerMannequin = new ProceduralCharacter(readModelTuning(2, 'default'));
@@ -169,6 +174,11 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
   time: () => player.time,
   editFootwork,
   exportFootwork,
+  exportAll, openFolder,
+  hitSound: hitSound => {
+    player.setHitSound(hitSound);
+    rememberPreferences({ hitSound });
+  },
   rate: rate => {
     player.setRate(rate);
     checkpointPlayback();
@@ -253,7 +263,7 @@ const ui = new ViewerUI(document.querySelector<HTMLElement>('#app')!, motion.tun
     manualPads[index] = !manualPads[index];
     ui.setPad(index, manualPads[index]);
   },
-}, { ...highwaySettings, lightChart: preferences.lightChart, quality: preferences.quality, stageStyle: preferences.stageStyle, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
+}, { ...highwaySettings, hitSound: preferences.hitSound, lightChart: preferences.lightChart, quality: preferences.quality, stageStyle: preferences.stageStyle, arcadeDistance: preferences.arcadeDistance, e5CenterScale: preferences.e5CenterScale });
 function syncModelTuning(): void {
   if (!duo) tuningPlayer = 1;
   ui.setModelTuning(tuningPlayer, (tuningPlayer === 2 ? partner : character).tuning, !!duo);
@@ -411,6 +421,15 @@ function applyChart(entry: ChartEntry, keepTimeline = false): void {
   currentSsc = ssc;
   showPreview(chart);
   ui.setSscDifficulty(ssc?.source.file.difficulties, ssc?.index, ssc?.source.file.format);
+  if (ssc) {
+    const part = selectedPart(ssc);
+    ui.batchStatus(part.file.name + ' · ' + part.score.difficulties.length);
+    void part.location.ready.then(() => {
+      if (currentSsc === ssc && part.location.name && !exporting) {
+        ui.batchStatus(part.location.name + '/' + part.file.name + ' · ' + part.score.difficulties.length);
+      }
+    });
+  }
   void syncDemoAudio();
 }
 
@@ -483,9 +502,7 @@ function chartFootEdits(chart: Chart): Map<number, Foot | null> {
   return edits;
 }
 
-function refreshFootwork(chart: Chart, current?: Chart): void {
-  const revision = ++footworkRevision;
-  pendingFootwork = undefined;
+function prepareFootwork(chart: Chart) {
   const edits = chartFootEdits(chart);
   const edited = edits.size ? { ...chart, notes: chart.notes.map((note, index) => {
     const foot = edits.get(index);
@@ -497,21 +514,29 @@ function refreshFootwork(chart: Chart, current?: Chart): void {
     const notes = routineFeet(edited.notes.map((note, i) => ({
       ...note, foot: edits.get(i) === null ? undefined : note.foot,
     })));
-    applyFootwork({ ...edited, notes });
-    ui.setFootworkSource('existing');
-    return;
+    return { edited: { ...edited, notes } };
   }
   const needsModel = chart.notes.some((note, index) => !edited.notes[index].footLocked
     && (hasInferredFoot(note) || (note.footLocked && edits.get(index) === null)));
   if (!needsModel) {
-    applyFootwork(edited);
-    ui.setFootworkSource('existing');
-    return;
+    return { edited };
   }
   const locks = edited.notes.map((note, index) => {
     if (note.footLocked) return note.foot;
     return !hasInferredFoot(chart.notes[index]) && edits.get(index) !== null ? note.foot : null;
   });
+  return { edited, locks };
+}
+
+function refreshFootwork(chart: Chart, current?: Chart): void {
+  const revision = ++footworkRevision;
+  pendingFootwork = undefined;
+  const { edited, locks } = prepareFootwork(chart);
+  if (!locks) {
+    applyFootwork(edited);
+    ui.setFootworkSource('existing');
+    return;
+  }
   if (current) {
     applyFootwork({ ...edited, notes: edited.notes.map((note, index) => locks[index] ? note : { ...note, foot: current.notes[index].foot }) });
   } else applyFootwork(preview === 'e5' ? e5Footwork(edited, locks) : edited);
@@ -542,11 +567,14 @@ function unisonSource(): Chart {
   return source;
 }
 
-function presentation(chart: Chart): Chart {
+function presentation(chart: Chart, original = player.chart): Chart {
   if (!chart.coop || chart.routine) return chart;
   if (chart.mode === 'double') return { ...chart, notes: chart.notes.map(n => ({ ...n, player: n.pad < 5 ? 1 : 2 })) };
   const paired = unisonChart(chart);
-  const edits = chartFootEdits(unisonSource());
+  if (chart.pairedFeet) {
+    paired.notes = paired.notes.map((n, i) => ({ ...n, foot: chart.pairedFeet![i] as Foot, footLocked: true }));
+  }
+  const edits = chartFootEdits(original === player.chart ? unisonSource() : unisonChart(original));
   if (!edits.size) return paired;
   paired.notes = routineFeet(paired.notes.map((note, index) => {
     const foot = edits.get(index);
@@ -641,17 +669,113 @@ function editFootwork(changes: readonly FootEdit[]): void {
 }
 
 function exportFootwork(): void {
-  const { title, difficulty, bpm, timing, mode, notes } = screenChart;
-  const exported = { title, difficulty, bpm, timing, mode, preview, notes: notes.map(note => ({ ...note, footLocked: true })) };
-  const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2) + '\n'], { type: 'application/json' }));
-  const link = document.createElement('a');
+  const { title, difficulty } = screenChart;
   const stem = [title, difficulty].filter(Boolean).join('-').replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').slice(0, 130);
-  link.href = url;
-  link.download = `${stem || 'chart'}.footwork.json`;
-  document.body.append(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+  downloadFile(new Blob([footworkJson(screenChart, preview)], { type: 'application/json' }), (stem || 'chart') + '.footwork.json');
+}
+
+async function openFolder(): Promise<void> {
+  try {
+    const directory = await pickFolder('read');
+    const { scores, music } = await folderFiles(directory);
+    if (!scores.length) throw new Error(tr('该目录中没有 SM 或 SSC。'));
+    const score = scores.length === 1 ? scores[0] : await ui.chooseFile(scores, tr('选择谱面'));
+    if (!score) return;
+    const file = await score.getFile();
+    const [part] = await readSimfiles([file]);
+    const audio = music.find(item => item.name.normalize().toLowerCase() === musicTag(part.score))
+      ?? (music.length === 1 ? music[0] : undefined);
+    const chosen = audio ?? (music.length ? await ui.chooseFile(music, tr('选择配套音频')) : undefined);
+    if (music.length && !chosen) return;
+    await loadFiles(chosen ? [file, await chosen.getFile()] : [file], undefined, directory);
+  } catch (err) {
+    if (!(err instanceof DOMException && err.name === 'AbortError')) ui.message(String(err), true);
+  }
+}
+
+function inferBatch(worker: Worker, request: LimbRequest): Promise<Chart> {
+  const { chart, locks, preview } = request;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(tr('脚法分析超时'))), 65000);
+    worker.onerror = () => { clearTimeout(timer); reject(new Error(tr('无法启动脚法分析。'))); };
+    worker.onmessage = ({ data }: MessageEvent<LimbResponse>) => {
+      if (data.revision !== request.revision || ('source' in data && String(data.source) === 'loading')) return;
+      clearTimeout(timer);
+      if ('error' in data) {
+        resolve(preview === 'e5' ? e5Footwork(chart, locks) : chart);
+      } else {
+        resolve({ ...chart, notes: chart.notes.map((n, i) => ({ ...n, foot: locks[i] ?? data.feet[i] })) });
+      }
+    };
+    worker.postMessage(request);
+  });
+}
+
+function selectedPart({ source, index }: SscSelection) {
+  return source.parts.find(p => index >= p.start && index < p.start + p.score.difficulties.length)!;
+}
+
+let exporting = false;
+async function exportAll(changeFolder: boolean): Promise<void> {
+  if (exporting || !currentSsc || pendingFootwork) return;
+  const { source, index } = currentSsc;
+  const part = selectedPart(currentSsc);
+  const style = preview;
+  const revision = footworkRevision;
+  const active = visualChart;
+  const count = part.score.difficulties.length;
+  let worker: Worker | undefined;
+  exporting = true;
+  ui.batchStatus(tr('准备导出…'), true);
+  try {
+    const directory = await part.location.choose(changeFolder);
+    const charts: Chart[] = [];
+    const output: { suffix: string; text: string }[] = [];
+    for (let i = 0; i < count; i++) {
+      const at = part.start + i;
+      ui.batchStatus(tr('正在导出') + ' ' + (i + 1) + '/' + count, true);
+      const result = source.converted.get(at) ?? loadDifficulty(source.file, at);
+      source.converted.set(at, result);
+      const original = result.chart;
+      let chart = active;
+      if (at !== index) {
+        const { edited, locks } = prepareFootwork(original);
+        if (locks) {
+          worker ??= new Worker(new URL('./engine/limbWorker.ts', import.meta.url), { type: 'module' });
+          chart = await inferBatch(worker, { revision: i, chartId: i, chart: edited, preview: style, locks });
+        } else chart = edited;
+      }
+      const level = (chart.difficulty || chart.mode).replace(/[^a-z0-9._-]/gi, '_').slice(0, 24);
+      const name = '.' + String(i + 1).padStart(2, '0') + '-' + level;
+      output.push({ suffix: name + '.footwork.json', text: footworkJson(chart, style) });
+      if (chart.mode === 'single' && (chart.pairedFeet || chartFootEdits(unisonChart(original)).size)) {
+        const paired = presentation({ ...chart, coop: true }, original);
+        chart = { ...chart, pairedFeet: paired.notes.map(note => note.foot).join('') };
+        output.push({ suffix: name + '.coop.footwork.json', text: footworkJson(paired, style) });
+      }
+      charts.push(chart);
+    }
+    if (revision !== footworkRevision || currentSsc?.source !== source || preview !== style) {
+      throw new Error(tr('脚法已变化，请重新导出。'));
+    }
+    const text = writeLR(part.text, charts);
+    const check = (/\.ssc$/i.test(part.file.name) ? readSsc : readSm)(text, part.file.name);
+    if (check.difficulties.length !== count) throw new Error(tr('LR 校验失败'));
+    check.difficulties.forEach((d, i) => {
+      const actual = convertSsc(check, d).chart;
+      if (!d.lr || actual.notes.some((n, j) => n.foot !== charts[i].notes[j].foot || !n.footLocked)) {
+        throw new Error(tr('LR 校验失败') + ' #' + (i + 1));
+      }
+    });
+    output.unshift({ suffix: /\.ssc$/i.test(part.file.name) ? '.ssc' : '.sm', text });
+    const path = await saveBatch(directory, part.file.name, output);
+    ui.batchStatus(tr('已导出') + ' ' + count + ' · ' + path);
+  } catch (err) {
+    ui.batchStatus(err instanceof DOMException && err.name === 'AbortError' ? tr('已取消') : String(err));
+  } finally {
+    exporting = false;
+    worker?.terminate();
+  }
 }
 
 function loadDemo(mode: Mode): void {
@@ -690,7 +814,7 @@ function switchMode(mode: Mode): void {
 function loadDifficulty(file: SscFile, index: number) {
   const difficulty = file.difficulties[index];
   const result = convertSsc(file, difficulty);
-  reuseFootworkKey(result.chart, () => convertSsc(file, difficulty, false).chart);
+  if (!difficulty.lr) reuseFootworkKey(result.chart, () => convertSsc(file, difficulty, false).chart);
   return result;
 }
 
@@ -902,14 +1026,14 @@ async function chartText(file: File): Promise<string> {
   }
 }
 
-interface ParsedSimfile { file: File; score: SscFile; hash: string }
+interface ParsedSimfile { text: string; file: File; score: SscFile; hash: string }
 
 async function readSimfiles(files: File[]): Promise<ParsedSimfile[]> {
   return Promise.all(files.map(async file => {
     const read = /\.sm$/i.test(file.name) ? readSm : readSsc;
     try {
       const text = await chartText(file);
-      return { file, score: read(text, file.name), hash: contentHash(text) };
+      return { file, text, score: read(text, file.name), hash: contentHash(text) };
     }
     catch (error) {
       if (files.length === 1) throw error;
@@ -936,7 +1060,7 @@ function combineSimfiles(parsed: SscFile[]): SscFile {
   };
 }
 
-async function loadFiles(files: File[], resume?: PlaybackResume): Promise<void> {
+async function loadFiles(files: File[], resume?: PlaybackResume, directory?: FileSystemDirectoryHandle): Promise<void> {
   checkpointPlayback();
   const kinds = new Map<keyof typeof loads, File>();
   let chartFiles: File[] = [];
@@ -987,15 +1111,18 @@ async function loadFiles(files: File[], resume?: PlaybackResume): Promise<void> 
           ? [title, music, input.tags.ARTIST?.trim().normalize().toLowerCase() ?? '']
           : parsed.map(part => part.hash).sort()))}`;
         await mediaWrite;
+        if (input.difficulties.some(d => d.lr)) songId = 'lr-' + parsed.map(p => p.hash).join('-');
         cached = resume?.media ?? await readPlaybackMedia(songId);
         if (supersededChart()) return;
         checkpoint ??= cached && readCheckpoint(cached.id);
+        let parts = parsed;
         let file = input;
         let expanded = false;
         if (!resume && cached?.charts.length) {
           const previous = await readSimfiles(cached.charts);
           const merged = new Map(previous.map(part => [part.hash, part]));
-          for (const part of parsed) if (!merged.has(part.hash)) merged.set(part.hash, part);
+          for (const part of parsed) merged.set(part.hash, part);
+          parts = [...merged.values()];
           expanded = merged.size > previous.length;
           chartFiles = [...merged.values()].map(part => part.file);
           file = combineSimfiles([...merged.values()].map(part => part.score));
@@ -1004,7 +1131,15 @@ async function loadFiles(files: File[], resume?: PlaybackResume): Promise<void> 
         const requested = resume?.mode;
         const preferred = !requested || file.difficulties[savedIndex]?.mode === requested ? savedIndex
           : file.difficulties.findIndex(difficulty => difficulty.mode === requested);
-        const index = resume || (checkpoint && !expanded) ? (file.difficulties[preferred] ? preferred : 0)
+        let start = 0;
+        const ranges = parts.map(part => {
+          const range = { ...part, start };
+          start += part.score.difficulties.length;
+          return range;
+        });
+        const selected = ranges.some((part, i) => parsed.includes(parts[i]) && preferred >= part.start
+          && preferred < part.start + part.score.difficulties.length);
+        const index = resume || (checkpoint && !expanded && selected) ? (file.difficulties[preferred] ? preferred : 0)
           : file.difficulties.length === 1 ? 0 : await ui.chooseSscChart(file.title, file.difficulties, file.format);
         if (supersededChart()) return;
         if (index === undefined) {
@@ -1012,7 +1147,10 @@ async function loadFiles(files: File[], resume?: PlaybackResume): Promise<void> 
           return;
         }
         result = loadDifficulty(file, index);
-        ssc = { source: { file, converted: new Map([[index, result]]) }, index };
+        const sources = ranges.map((part, i) => ({ ...part,
+          location: new ExportLocation(part.hash, parsed.includes(parts[i]) ? directory : undefined),
+        }));
+        ssc = { source: { file, parts: sources, converted: new Map([[index, result]]) }, index };
       } else {
         if (chartFiles.length > 1) throw new Error('JSON 谱面请单独导入；同曲的 SM／SSC 文件可以一起导入。');
         const source = await chartText(chartFile);

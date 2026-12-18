@@ -19,6 +19,7 @@ export function playerChart(chart: Chart, player: 0 | 1): Chart {
 class Dancer {
   readonly controller: MotionController;
   private readonly world: BodyPose;
+  private readonly forecast = { left: new Vector3(), right: new Vector3() };
   private readonly points = { hip: new Vector3(), leftGrip: new Vector3(), rightGrip: new Vector3(),
     leftFoot: new Vector3(), rightFoot: new Vector3() };
 
@@ -38,6 +39,13 @@ class Dancer {
       if (pose.coopSide) pose[key].x += this.center;
     }
     if (!pose.coopSide) return pose;
+    if (local.nextSupport) {
+      pose.nextSupport = this.forecast;
+      for (const side of ['left', 'right'] as const) {
+        const foot = this.forecast[side].copy(local.nextSupport[side]);
+        foot.x = this.side * Math.max(0.16, this.side * (foot.x + this.center));
+      }
+    }
     // Reserve space for both shoe widths, even on inward detours. A regular
     // inner pad still has room to land on its outer half.
     for (const foot of [pose.leftFoot, pose.rightFoot]) {

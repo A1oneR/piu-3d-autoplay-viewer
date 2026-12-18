@@ -43,6 +43,12 @@ The viewer reads files in the browser. It supports StepMania `pump-single` and `
 
 Chart time is relative to the start of the audio. Negative note times play during pre-roll. Web Audio keeps the music, note displays, combo and 3D motion in sync. Without audio, the viewer uses a high-resolution monotonic clock.
 
+## Export footwork for all difficulties
+
+Use **Open folder** to select a song folder and choose an SM or SSC file. The viewer matches audio in that folder. In the footwork editor, select **Export all LR + JSON** and allow writes. This creates a `.LR.sm` or `.LR.ssc` copy and a numbered `.footwork.json` for every supported difficulty in the active source file. Unopened difficulties are analyzed automatically. Manual assignments and brackets take priority.
+
+The viewer reads the `// PIU-LR-V1` comments in the copy. Keep the JSON files because other editors may discard these comments. The original chart and audio stay untouched. Repeat exports use new names. For file uploads or drag and drop, choose the destination on first export. **Save to…** changes it later. Browsers without directory access download a ZIP. **Current JSON** downloads just the displayed chart.
+
 ## Read and edit footwork
 
 A **bracket** is a pair of panels pressed with one foot. A line in that foot’s color connects the two arrows, including when the dancer adds a second panel during a hold. E5 supports PIU brackets plus four outer pairs on each platform — front, back, left and right.

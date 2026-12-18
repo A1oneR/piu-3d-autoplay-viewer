@@ -11,6 +11,7 @@ export interface Chart {
   /** Presentation only. The source chart and stored foot edits stay unchanged. */
   coop?: boolean;
   routine?: boolean;
+  pairedFeet?: string;
   title: string;
   sourceTitle?: string;
   sourceVariant?: string;

@@ -13,6 +13,11 @@ function initialLanguage(): boolean {
 export let english = initialLanguage();
 
 const labels: Record<string, string> = {
+  '确定': 'OK', '导入文件夹': 'Open folder', '当前难度 JSON': 'Current JSON', '另选目录': 'Save to…',
+  '导出全部 LR + JSON': 'Export all LR + JSON', '选择谱面': 'Choose a simfile', '选择配套音频': 'Choose audio',
+  '准备导出…': 'Preparing…', '正在导出': 'Exporting', '已导出': 'Exported', '已取消': 'Cancelled',
+  '该目录中没有 SM 或 SSC。': 'No SM or SSC files in this folder.', 'LR 校验失败': 'LR verification failed',
+  '脚法已变化，请重新导出。': 'Footwork changed. Export again.', '脚法分析超时': 'Footwork analysis timed out',
   '布局': 'Layout', '街机谱道布局': 'Screen layout', '恢复默认': 'Reset', '自定义': 'Custom',
   '拖动色块移动谱道，拖动右下角缩放。': 'Drag to move. Resize from the bottom right.',
   '缩小宽度或高度后，可沿对应方向移动。': 'Reduce width or height to make room to move.',
@@ -56,7 +61,8 @@ const labels: Record<string, string> = {
   '未加载音频': 'No audio loaded', '移除音频': 'Remove audio', '移除': 'Remove',
   '播放控制': 'Playback controls', '播放': 'Play', '暂停': 'Pause', '播放／暂停（空格）': 'Play / pause (Space)',
   '播放进度': 'Playback position', '循环起点 A': 'Loop start A', '循环终点 B': 'Loop end B',
-  'A/B 循环控制': 'A/B loop controls', 'A/B 循环': 'A/B loop', '设定': 'Set', '播放速度': 'Playback speed', '连击': 'Combo',
+  '键位提示音': 'Hit sound', '踩键时播放短提示音': 'Play a click on each step',
+  '循环与提示音': 'Loop and hit sound', 'A/B 循环': 'A/B loop', '设定': 'Set', '播放速度': 'Playback speed', '连击': 'Combo',
   '将 A 设为当前进度': 'Set A to current position', '将 B 设为当前进度': 'Set B to current position',
   '内置 Demo 已就绪': 'Demo ready', '可拖入 SSC / SM / JSON、音频、VRM': 'Drop SSC / SM / JSON, audio or VRM files',
   '松开以加载文件': 'Drop files to load', '关闭': 'Close', '可用谱面': 'Available charts', '取消': 'Cancel',

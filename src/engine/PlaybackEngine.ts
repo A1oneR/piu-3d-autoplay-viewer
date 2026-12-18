@@ -1,3 +1,4 @@
+import { HitSounds } from './HitSounds';
 import { noteEnd, upperBound } from './chart';
 import type { Chart } from './chart';
 import { clampTime, loopPointBounds, loopSelection } from './LoopRange';
@@ -20,6 +21,8 @@ export class PlaybackEngine {
   private offset = 0;
   private anchor = 0;
   private context?: AudioContext;
+  private readonly clicks = new HitSounds();
+  private hitSound = false;
   private audio?: AudioBuffer;
   private readonly sources = new Set<AudioBufferSourceNode>();
   private partialLoop?: { nextStart: number; period: number; a: number; b: number };
@@ -42,8 +45,24 @@ export class PlaybackEngine {
     return Boolean(this.audio);
   }
 
+  setHitSound(enabled: boolean): void {
+    this.hitSound = enabled;
+    this.clicks.stop();
+    if (enabled && this.playing) {
+      this.context ??= new AudioContext();
+      if (this.context.state !== 'running') void this.context.resume();
+      this.queueClicks();
+    }
+  }
+
+  private queueClicks(raw = this.elapsedTime(this.clock())): void {
+    if (this.hitSound && this.playing && this.context) {
+      this.clicks.queue(this.context, this.chart, raw, this.rate, this.loopState);
+    }
+  }
+
   get canAutoplay(): boolean {
-    return !this.audio || this.context?.state === 'running' || navigator.userActivation?.hasBeenActive === true;
+    return (!this.audio && !this.hitSound) || this.context?.state === 'running' || navigator.userActivation?.hasBeenActive === true;
   }
 
   get time(): number {
@@ -73,6 +92,8 @@ export class PlaybackEngine {
       this.chartEnd = end;
     }
     this.chart = chart;
+    this.clicks.stop();
+    this.queueClicks();
     this.windows = Array.from({ length: chart.mode === 'single' ? 5 : 10 }, () => []);
     for (const note of chart.notes) {
       const lane = this.windows[note.pad];
@@ -116,7 +137,8 @@ export class PlaybackEngine {
   async play(): Promise<void> {
     if (this.playing) return;
     const request = ++this.playRequest;
-    if (this.audio && this.context?.state !== 'running') await this.context?.resume();
+    if (this.hitSound) this.context ??= new AudioContext();
+    if ((this.audio || this.hitSound) && this.context?.state !== 'running') await this.context?.resume();
     if (request !== this.playRequest) return;
     if (this.offset >= this.duration) this.offset = this.startTime;
     this.begin();
@@ -170,6 +192,7 @@ export class PlaybackEngine {
     this.jumpedToA = false;
     this.cycle = cycle;
     if (this.partialLoop) this.queuePartialLoop(clock);
+    this.queueClicks(raw);
     if (time >= this.duration && this.playing) this.pause();
     return { time, looped };
   }
@@ -218,6 +241,7 @@ export class PlaybackEngine {
       this.offset = loop.a;
       this.jumpedToA = true;
     }
+    this.queueClicks(this.offset);
     if (!this.audio || !this.context) return;
     if (!loop.enabled) {
       this.scheduleAudio(this.anchor, this.offset, this.audio.duration, this.anchor);
@@ -276,6 +300,7 @@ export class PlaybackEngine {
   }
 
   private stopAudio(): void {
+    this.clicks.stop();
     this.partialLoop = undefined;
     for (const source of this.sources) {
       source.stop();

@@ -13,6 +13,8 @@ export interface BodyPose {
   armBoundary?: import('three').Plane;
   coopSide?: -1 | 1;
   hip: Vector3;
+  pelvisRoll?: number;
+  nextSupport?: { left: Vector3; right: Vector3 };
   leftFoot: Vector3;
   rightFoot: Vector3;
   leftGrip: Vector3;
@@ -45,6 +47,17 @@ function footSample(point = new Vector3()): FootSample {
   return { point, stance: new Vector3(), travelYaw: 0, thighSwing: 0, support: 1, impact: 0, resting: 0, bracket: 0 };
 }
 
+// Samples cover two lead intervals. The longer cross-deck strides use a
+// wider time window to avoid following a quick support change too closely.
+const singleTransfer = [0.32, 0.60, 0.08] as const;
+const doubleTransfer = [0.125, 0.25, 0.25, 0.25, 0.125] as const;
+
+function supportRatio(left: FootSample, right: FootSample): number {
+  // A short step can unload a foot almost completely even with little horizontal travel.
+  const airborne = MathUtils.clamp((left.point.y - right.point.y) / 0.065, -1, 1);
+  return MathUtils.clamp(0.5 + (right.support - left.support) * 0.37 + airborne * 0.23, 0.05, 0.95);
+}
+
 function doubleGrip(grip: Vector3, desiredX: number, [min, max]: readonly [Vector3, Vector3]): void {
   const x = MathUtils.clamp(desiredX, min.x + BAR_RADIUS, max.x - BAR_RADIUS);
   grip.set(x, min.y + BAR_RADIUS * 0.53, min.z - BAR_RADIUS);
@@ -61,6 +74,7 @@ export class MotionController {
   private readonly right = footSample(this.pose.rightFoot);
   private readonly aheadLeft = footSample();
   private readonly aheadRight = footSample();
+  private readonly nextSupport = { left: new Vector3(), right: new Vector3() };
   private readonly armLag = new Vector3();
   private planner: FootMotionPlanner;
   private centerScale = 1;
@@ -118,15 +132,52 @@ export class MotionController {
     const { leftFoot: l, rightFoot: r, hip, leftGrip, rightGrip } = this.pose;
     this.armLag.copy(hip);
     const previousChestYaw = this.pose.chestYaw;
+    const openDeck = this.preview === 'e5' && !this.chart.routine;
+    this.pose.nextSupport = openDeck ? this.nextSupport : undefined;
     const ratio = MathUtils.lerp(0.5, this.right.support / (this.left.support + this.right.support), hasRail ? 0.47 : 0.66);
     const span = Math.hypot(r.x - l.x, r.z - l.z);
     const follow = this.snap ? 1 : 1 - Math.exp(-MathUtils.lerp(31, 7, this.tuning.smoothing) * dt);
     const impact = Math.max(this.left.impact, this.right.impact);
     const weightCenter = MathUtils.lerp(l.x, r.x, ratio);
     // Near a far edge, counterbalance inward so the opposite hand can keep its grip.
-    const x = doubleRail ? MathUtils.lerp(weightCenter, MathUtils.clamp(weightCenter, -0.255, 0.255), 0.91) : weightCenter;
+    let x = doubleRail ? MathUtils.lerp(weightCenter, MathUtils.clamp(weightCenter, -0.255, 0.255), 0.91) : weightCenter;
     const weightedDepth = MathUtils.lerp(l.z, r.z, ratio);
-    const z = hasRail ? MathUtils.clamp(weightedDepth * 0.39 + 0.17, 0.037, 0.30) : weightedDepth * 0.88 - 0.025;
+    let z = hasRail ? MathUtils.clamp(weightedDepth * 0.39 + 0.17, 0.037, 0.30) : weightedDepth * 0.88 - 0.025;
+    // Shift onto the planted shoe before toe-off. Blend the near future
+    // with the current stance so a quick exchange never chases the airborne leg.
+    let reach = span;
+    let pressure = ratio, loadAhead = 0;
+    if (openDeck) {
+      const lead = MathUtils.lerp(0.032, 0.088, this.tuning.smoothing);
+      pressure = supportRatio(this.left, this.right);
+      x = z = 0;
+      // The pelvis cannot follow the full foot excursion during a long
+      // transfer. Average the pressure path and reserve reach for both legs.
+      const weights = this.chart.mode === 'double' ? doubleTransfer : singleTransfer;
+      const samples = weights.length - 1;
+      for (let i = 0; i <= samples; i++) {
+        const offset = i * lead * 2 / samples;
+        if (i) {
+          this.planner.sample('L', time + offset, this.tuning.lift, this.aheadLeft);
+          this.planner.sample('R', time + offset, this.tuning.lift, this.aheadRight);
+        }
+        const a = i ? this.aheadLeft.point : l;
+        const b = i ? this.aheadRight.point : r;
+        if (i === samples / 2) {
+          this.nextSupport.left.copy(a);
+          this.nextSupport.right.copy(b);
+        }
+        const width = Math.hypot(b.x - a.x, b.z - a.z);
+        const support = i ? supportRatio(this.aheadLeft, this.aheadRight) : pressure;
+        const shift = MathUtils.lerp(support, 0.5, 0.86 * MathUtils.smoothstep(width, 0.42, 0.88));
+        const weight = weights[i];
+        x += MathUtils.lerp(a.x, b.x, shift) * weight;
+        z += MathUtils.lerp(a.z, b.z, shift) * weight;
+        loadAhead += (1 - 2 * support) * weight;
+        reach = Math.max(reach, width);
+      }
+      z += 0.036;
+    }
     const idle = Math.min(this.left.resting, this.right.resting);
     const stride = MathUtils.smoothstep(span, 0.24, 0.65);
     // A normal PIU stance can span 68 cm. Keep the knees loaded for
@@ -141,8 +192,12 @@ export class MotionController {
     // Stand taller through ordinary runs, retaining the lower stance for wide reaches.
     const playingHeight = 0.89 + 0.025 * (1 - MathUtils.smoothstep(span, 0.5, 0.9))
       - MathUtils.clamp((span - 0.34) * 0.19, 0, 0.31) - impact * 0.025;
-    const y = (this.preview === 'piu' ? PAD_TOP : E5_PAD_TOP) + MathUtils.lerp(playingHeight, 0.99, legRest);
-    hip.set(MathUtils.lerp(hip.x, x, follow), MathUtils.lerp(hip.y, y, follow), MathUtils.lerp(hip.z, z, follow));
+    // The rig converts this nominal standing height to each model's own leg geometry.
+    const wide = Math.max(0, reach - 0.30);
+    const height = openDeck ? 0.971 - 0.016 * impact - Math.min(0.24, wide * wide * 0.25) : playingHeight;
+    const y = (this.preview === 'piu' ? PAD_TOP : E5_PAD_TOP) + MathUtils.lerp(height, 0.99, legRest);
+    const transfer = openDeck && !this.snap ? 1 - Math.exp(-MathUtils.lerp(24, 11, this.tuning.smoothing) * dt) : follow;
+    hip.set(MathUtils.lerp(hip.x, x, transfer), MathUtils.lerp(hip.y, y, follow), MathUtils.lerp(hip.z, z, transfer));
 
     this.updateHeading(time, dt);
     // Balance over the loaded foot in torso space. Let the rib cage follow
@@ -150,7 +205,16 @@ export class MotionController {
     const pose = this.pose;
     const lateral = (x - hip.x) * Math.cos(pose.chestYaw) - (z - hip.z) * Math.sin(pose.chestYaw);
     const load = this.left.support - this.right.support + 0.35 * (this.left.impact - this.right.impact);
-    const bend = MathUtils.clamp(load * 0.21 - lateral * 0.84, -0.245, 0.245)
+    // Express support in chest space. A crossed left foot can be on the right.
+    const dx = MathUtils.lerp(l.x, r.x, pressure) - hip.x;
+    const dzSupport = MathUtils.lerp(l.z, r.z, pressure) - hip.z;
+    const across = dx * Math.cos(pose.chestYaw) - dzSupport * Math.sin(pose.chestYaw);
+    const forward = -dx * Math.sin(pose.chestYaw) - dzSupport * Math.cos(pose.chestYaw);
+    const weight = (1 - resting) * MathUtils.lerp(1 - 2 * pressure, loadAhead, 0.4);
+    // A slight drop on the unloaded side counterbalances the rib cage.
+    pose.pelvisRoll = openDeck ? MathUtils.lerp(pose.pelvisRoll ?? 0, -weight * 0.065, transfer) : 0;
+    const bend = (openDeck ? MathUtils.clamp(-across * 1.05 - lateral * 0.45 + weight * 0.095, -0.20, 0.20)
+      : MathUtils.clamp(load * 0.21 - lateral * 0.84, -0.245, 0.245))
       * (1 - resting) * (hasRail ? 0.32 : 1);
     pose.waistRoll = MathUtils.lerp(pose.waistRoll, bend, this.snap ? 1 : 1 - Math.exp(-14 * dt));
     pose.chestRoll = MathUtils.lerp(pose.chestRoll, pose.waistRoll * 0.82, this.snap ? 1 : 1 - Math.exp(-15 * dt));
@@ -164,6 +228,7 @@ export class MotionController {
     }
     // Fold slightly at the waist when absorbing a landing or reaching across the stage.
     const lean = hasRail ? 0.11 + Math.max(0, 0.1 - hip.z) * 0.35
+      : openDeck ? MathUtils.lerp(MathUtils.clamp(-0.084 - 0.048 * impact - forward * 0.85, -0.26, 0.06), -0.035, resting)
       : MathUtils.lerp(-0.145 - stride * 0.065 - impact * 0.08, -0.045, resting);
     this.pose.lean = MathUtils.lerp(this.pose.lean, lean, hasRail || this.snap ? follow : 1 - Math.exp(-10 * dt));
     if (!hasRail) {

@@ -30,6 +30,7 @@ export interface ViewerPreferences {
   arcadeLayouts: ArcadeLayouts;
   arcadeStyle: ArcadeStyle;
   arcadeDistance: number;
+  hitSound: boolean;
   scrollMode: import('../engine/timing').ScrollMode;
   scrollRate: number;
   arcadeScrollRate: number;
@@ -106,6 +107,7 @@ export function readPreferences(): ViewerPreferences {
     },
     arcadeStyle: stored?.arcadeStyle === 'dancer-studio' ? 'dancer-studio' : 'classic',
     arcadeDistance: clamp(arcadeDistance, arcadeDistanceRange.min, arcadeDistanceRange.max, arcadeDistanceRange.initial),
+    hitSound: stored?.hitSound === true,
     scrollMode: stored?.scrollMode === 'bpm' ? 'bpm' : 'constant',
     scrollRate: speed(scrollRate, 1),
     arcadeScrollRate: speed(arcadeScrollRate, speed(scrollRate, 1)),
@@ -322,4 +324,14 @@ export async function readRecentImports(): Promise<RecentImport[]> {
           audio: media.audio?.name, difficulty: checkpoint?.difficultyName, time: checkpoint?.snapshot.time };
       });
   } catch { return []; }
+}
+
+export async function readExportDirectory(hash: string): Promise<FileSystemDirectoryHandle | undefined> {
+  try { return await databaseRequest(playbackStore, 'readonly', store => store.get('lr-folder:' + hash)); }
+  catch { return undefined; }
+}
+
+export async function saveExportDirectory(hash: string, directory: FileSystemDirectoryHandle): Promise<void> {
+  try { await databaseRequest(playbackStore, 'readwrite', store => store.put(directory, 'lr-folder:' + hash)); }
+  catch { /* A session-only handle still works when IndexedDB is unavailable. */ }
 }

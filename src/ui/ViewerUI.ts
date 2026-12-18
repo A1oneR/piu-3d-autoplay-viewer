@@ -1,3 +1,4 @@
+import { canPickFolder } from '../storage/exportFolder';
 import { ArcadeLayoutEditor, layoutPanel } from './ArcadeLayoutEditor';
 import { AvatarCropDialog, avatarCropDialogMarkup } from './AvatarCropDialog';
 import { bindLanguage, english, feedback, t } from './i18n';
@@ -34,6 +35,9 @@ type Callbacks = {
   time: () => number;
   editFootwork: (changes: readonly FootEdit[]) => void;
   exportFootwork: () => void;
+  exportAll: (changeFolder: boolean) => void;
+  openFolder: () => void;
+  hitSound: (enabled: boolean) => void;
   rate: (value: Speed) => void;
   mode: (value: Mode) => void;
   preview: (value: Preview) => void;
@@ -117,7 +121,7 @@ export class ViewerUI {
   private dsProfile: DancerStudioProfile;
 
   constructor(private readonly root: HTMLElement, tuning: Tuning, private readonly callbacks: Callbacks,
-    display: Pick<HighwaySettings, 'arcadeLayouts' | 'arcadeStyle' | 'dancerStudioProfile' | 'scrollMode' | 'scrollRate' | 'arcadeScrollRate'> & { lightChart: boolean; quality: ViewerPreferences['quality']; stageStyle: StageStyle; arcadeDistance: number; e5CenterScale: number }) {
+    display: Pick<HighwaySettings, 'arcadeLayouts' | 'arcadeStyle' | 'dancerStudioProfile' | 'scrollMode' | 'scrollRate' | 'arcadeScrollRate'> & { hitSound: boolean; lightChart: boolean; quality: ViewerPreferences['quality']; stageStyle: StageStyle; arcadeDistance: number; e5CenterScale: number }) {
     this.dsProfile = { ...display.dancerStudioProfile };
     root.innerHTML = `
       <div class="app-shell">
@@ -130,6 +134,7 @@ export class ViewerUI {
           <nav class="tools" aria-label="导入与视图">
             <div class="imports">
               <button id="open-chart" class="tool" type="button" title="可同时选择谱面和一份配套音频"><span aria-hidden="true">♪</span> 导入谱面＋音频</button>
+              <button type="button" class="tool" id="open-folder"${canPickFolder ? '' : ' hidden'}>导入文件夹</button>
               <button id="open-recent" class="tool" type="button">最近导入</button>
               <button id="open-audio" class="tool" type="button"><span aria-hidden="true">◖))</span> 导入音频</button>
               <button id="open-vrm" class="tool" type="button"><span aria-hidden="true">◇</span><b class="duo-key">1P</b> 导入 VRM</button>
@@ -306,10 +311,11 @@ export class ViewerUI {
                 <div id="loop-b" class="loop-marker" role="slider" tabindex="0" aria-label="循环终点 B" hidden>B</div>
               </div>
             </div>
-            <div class="loop-tools" role="group" aria-label="A/B 循环控制">
+            <div class="loop-tools" role="group" aria-label="循环与提示音">
               <button id="loop-toggle" type="button" aria-pressed="false">A/B 循环</button>
               <button id="set-loop-a" type="button" aria-label="将 A 设为当前进度" title="将 A 设为当前进度">A <span id="loop-a-time">设定</span></button>
               <button id="set-loop-b" type="button" aria-label="将 B 设为当前进度" title="将 B 设为当前进度">B <span id="loop-b-time">设定</span></button>
+              <button id="hit-sound" type="button" aria-pressed="${display.hitSound}" title="踩键时播放短提示音"><span aria-hidden="true">♪</span> 键位提示音</button>
             </div>
           </div>
           <div class="rates" aria-label="播放速度">${rates.map(rate => `<button type="button" data-rate="${rate}" aria-pressed="${rate === 1}">${rate === 1 ? '1.0' : rate}×</button>`).join('')}</div>
@@ -333,11 +339,21 @@ export class ViewerUI {
           </div>
         </form>
       </dialog>
+      <dialog id="folder-choice"><form method="dialog">
+        <h2></h2><select size="7" required></select>
+        <div class="ssc-actions"><button class="tool primary" value="ok">确定</button>
+          <button class="tool" value="cancel" formnovalidate>取消</button></div>
+      </form></dialog>
       <dialog id="foot-dialog" aria-labelledby="foot-heading">
         <header><div><h2 id="foot-heading">编辑脚法</h2><p id="foot-context"></p></div><button id="foot-close" class="tool" type="button">完成</button></header>
         <div class="foot-nav"><select id="foot-player" aria-label="编辑玩家" hidden></select><button id="foot-prev" class="tool" type="button" aria-label="上一页">‹</button><output id="foot-page"></output><button id="foot-next" class="tool" type="button" aria-label="下一页">›</button><button id="foot-follow" class="tool" type="button">定位播放头</button></div>
         <div id="foot-rows"></div>
-        <footer><span>导出当前难度与脚法</span><button id="foot-export" class="tool primary" type="button">导出 JSON</button></footer>
+        <footer>
+          <output id="batch-status" role="status"></output>
+          <button id="foot-export" class="tool" type="button">当前难度 JSON</button>
+          <button id="batch-folder" class="tool" type="button" hidden>另选目录</button>
+          <button id="batch-export" class="tool primary" type="button" hidden>导出全部 LR + JSON</button>
+        </footer>
       </dialog>
       ${avatarCropDialogMarkup}
     `;
@@ -388,6 +404,12 @@ export class ViewerUI {
     this.padButtons = byId(root, 'pad-buttons');
     this.loadVrm = byId(root, 'open-vrm');
     this.audioStatus = byId(root, 'audio-status');
+    const hitSound = byId<HTMLButtonElement>(root, 'hit-sound');
+    hitSound.addEventListener('click', () => {
+      const enabled = hitSound.getAttribute('aria-pressed') !== 'true';
+      this.callbacks.hitSound(enabled);
+      hitSound.setAttribute('aria-pressed', String(enabled));
+    });
     this.sscDialog = byId(root, 'ssc-dialog');
     this.sscForm = byId(root, 'ssc-form');
     this.sscDifficulty = byId(root, 'ssc-difficulty');
@@ -493,6 +515,9 @@ export class ViewerUI {
   }
 
   private bindControls(tuning: Tuning): void {
+    byId(this.root, 'open-folder').addEventListener('click', this.callbacks.openFolder);
+    byId(this.root, 'batch-folder').addEventListener('click', () => this.callbacks.exportAll(true));
+    byId(this.root, 'batch-export').addEventListener('click', () => this.callbacks.exportAll(false));
     byId(this.root, 'open-recent').addEventListener('click', () => { void this.showRecent(); });
     byId(this.root, 'recent-close').addEventListener('click', () => byId<HTMLDialogElement>(this.root, 'recent-dialog').close());
     for (const type of ['chart', 'audio', 'vrm']) {
@@ -699,6 +724,27 @@ export class ViewerUI {
     });
   }
 
+  chooseFile(files: FileSystemFileHandle[], label: string): Promise<FileSystemFileHandle | undefined> {
+    const dialog = byId<HTMLDialogElement>(this.root, 'folder-choice');
+    dialog.querySelector('h2')!.textContent = label;
+    const select = dialog.querySelector('select')!;
+    select.replaceChildren(...files.map((file, i) => new Option(file.name, String(i))));
+    select.selectedIndex = 0;
+    dialog.returnValue = '';
+    dialog.showModal();
+    return new Promise(resolve => dialog.addEventListener('close', () =>
+      resolve(dialog.returnValue === 'ok' ? files[select.selectedIndex] : undefined), { once: true }));
+  }
+
+  private batchBusy = false;
+  batchStatus(message: string, busy = false): void {
+    this.batchBusy = busy;
+    byId(this.root, 'batch-status').textContent = message;
+    for (const id of ['batch-export', 'batch-folder']) {
+      byId<HTMLButtonElement>(this.root, id).disabled = busy || byId<HTMLButtonElement>(this.root, 'foot-export').disabled;
+    }
+  }
+
   chooseSscChart(title: string, choices: readonly SscDifficulty[], format = 'SSC'): Promise<number | undefined> {
     byId(this.root, 'ssc-heading').textContent = english ? `Choose ${t(format)} difficulty` : `选择 ${format} 难度`;
     byId(this.root, 'ssc-song').textContent = title;
@@ -746,6 +792,9 @@ export class ViewerUI {
 
   setSscDifficulty(choices?: readonly SscDifficulty[], index = 0, format = 'SSC'): void {
     this.sscDifficultyControl.hidden = !choices;
+    byId(this.root, 'batch-export').hidden = !choices;
+    byId(this.root, 'batch-folder').hidden = !choices || !canPickFolder;
+    if (!this.batchBusy) this.batchStatus('');
     this.format = format;
     this.updateDifficultyLabel();
     if (choices !== this.sscDifficulties) {
@@ -796,6 +845,9 @@ export class ViewerUI {
     element.dataset.footwork = source;
     const exportButton = byId<HTMLButtonElement>(this.root, 'foot-export');
     exportButton.disabled = source === 'loading';
+    for (const id of ['batch-export', 'batch-folder']) {
+      byId<HTMLButtonElement>(this.root, id).disabled = this.batchBusy || exportButton.disabled;
+    }
     this.refreshSource = () => {
       exportButton.title = source === 'loading' ? t('正在推断脚法…') : '';
       element.title = {

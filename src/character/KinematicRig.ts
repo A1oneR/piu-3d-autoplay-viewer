@@ -255,6 +255,8 @@ export class KinematicRig {
   private leftAvoidance = 0;
   private rightAvoidance = 0;
   private readonly standingOffset: number;
+  private readonly legCalibration: number;
+  private compression = 0;
 
   constructor(
     private readonly bones: RigBones,
@@ -281,7 +283,8 @@ export class KinematicRig {
     const hipsY = bones.hips.getWorldPosition(new Vector3()).y;
     const standingHeight = (leg: Chain, foot: Sole) =>
       hipsY - leg.bones[0].getWorldPosition(new Vector3()).y + leg.upperLength + leg.lowerLength + foot.height;
-    this.standingOffset = Math.max(0, Math.min(standingHeight(this.ll, sole[0]), standingHeight(this.rl, sole[1])) - 0.99);
+    this.legCalibration = Math.min(standingHeight(this.ll, sole[0]), standingHeight(this.rl, sole[1])) - 0.99;
+    this.standingOffset = Math.max(0, this.legCalibration);
     this.la = new Chain(bones.leftArm, false, localSide(bones.leftArm[0], new Vector3(0, 0, -1)));
     this.ra = new Chain(bones.rightArm, false, localSide(bones.rightArm[0], new Vector3(0, 0, 1)));
   }
@@ -292,11 +295,13 @@ export class KinematicRig {
     const rightYaw = (pose.rightFootYaw ?? 0) + turn * (1 - pose.rightBracket);
     this.placeFoot(this.ll, pose.leftFoot, this.sole[0], leftYaw);
     this.placeFoot(this.rl, pose.rightFoot, this.sole[1], rightYaw);
+    const lastHeight = this.hipPosition.y;
     this.hipPosition.copy(pose.hip);
     // A high hips origin also needs compensation during play. Keep some
     // reserve for landings and let the reach limits below handle wide steps.
     const activeOffset = Math.min(0.065, this.standingOffset * 0.75);
-    this.hipPosition.y += MathUtils.lerp(activeOffset, this.standingOffset, pose.resting);
+    const openDeck = !!pose.nextSupport;
+    this.hipPosition.y += openDeck ? this.legCalibration : MathUtils.lerp(activeOffset, this.standingOffset, pose.resting);
     if (pose.armBoundary) {
       // Keep the supporting leg tall when a co-op stride brings the other foot
       // under the pelvis. The reach ceiling below still protects planted feet.
@@ -304,7 +309,7 @@ export class KinematicRig {
     }
     const { hips, spine, head } = this.bones;
     hips.parent!.worldToLocal(hips.position.copy(this.hipPosition));
-    rotateRest(hips, this.hipsRest, pose.yaw);
+    rotateRest(hips, this.hipsRest, pose.yaw, 0, 0, pose.pelvisRoll);
 
     // When spreading wide, lower the pelvis just enough to keep the ankles inside both leg arcs.
     const kneeClearance = MathUtils.lerp(0.008, 0.0015, pose.resting);
@@ -318,6 +323,19 @@ export class KinematicRig {
       const soften = (a: number, b: number) =>
         Math.min(a, b) - Math.max(0, range - Math.abs(a - b)) ** 2 / (4 * range);
       ceiling = soften(soften(leftLimit, rightLimit), this.hipPosition.y);
+    }
+    if (pose.nextSupport) {
+      // Prepare for an extended landing before the foot touches the floor.
+      // Keep the actual current reach limit hard, but ease out of compression.
+      const forecast = Math.min(
+        this.landingLimit(this.ll, pose.leftFoot, pose.nextSupport.left),
+        this.landingLimit(this.rl, pose.rightFoot, pose.nextSupport.right));
+      const drop = MathUtils.clamp(this.hipPosition.y - forecast - 0.012, 0, 0.055) * 0.64;
+      this.compression = MathUtils.lerp(this.compression, drop, pose.snap ? 1 : 1 - Math.exp(-24 * delta));
+      ceiling = Math.min(ceiling, this.hipPosition.y - this.compression);
+      if (!pose.snap && lastHeight > 0 && ceiling > lastHeight) {
+        ceiling = Math.min(ceiling, lastHeight + 0.62 * delta);
+      }
     }
     if (ceiling < this.hipPosition.y) {
       this.hipPosition.y = Math.max(0.34, ceiling);
@@ -507,6 +525,14 @@ export class KinematicRig {
   private gripGap(chain: Chain): number {
     chain.bones[0].getWorldPosition(chain.root);
     return chain.root.distanceTo(chain.target) - chain.upperLength - chain.lowerLength + 0.0002;
+  }
+
+  private landingLimit(chain: Chain, foot: Vector3, next: Vector3): number {
+    const x = chain.target.x + next.x - foot.x - chain.root.x;
+    const z = chain.target.z + next.z - foot.z - chain.root.z;
+    const length = chain.upperLength + chain.lowerLength - 0.006;
+    return chain.target.y + next.y - foot.y + Math.sqrt(Math.max(0, length * length - x * x - z * z))
+      - (chain.root.y - this.hipPosition.y);
   }
 
   private hipCeiling(chain: Chain, kneeClearance: number): number {

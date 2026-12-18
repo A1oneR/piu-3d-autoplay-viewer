@@ -1,3 +1,5 @@
+import { attachLR, lockLR } from './simfileLR';
+import type { LRRecord } from './simfileLR';
 import type { TimingPoint } from './timing';
 import { assignFeet, routineFeet } from './chart';
 import type { Chart, UnassignedNote } from './chart';
@@ -7,6 +9,7 @@ type Tags = Record<string, string | undefined>;
 type BeatRange = [start: number, end: number];
 
 export interface SscDifficulty {
+  lr?: LRRecord;
   routine?: boolean;
   mode: Mode;
   level: string;
@@ -75,6 +78,7 @@ export function readSsc(source: string, filename: string): SscFile {
     difficulties.push({ mode, level, name, tags: block, routine: style === 'pump-routine' });
   }
   if (!difficulties.length) throw new Error('SSC 文件里没有可用的 Single（5 键）或 Double（10 键）谱面。');
+  attachLR(source, difficulties);
   return { title: songTitle(song, filename), format: 'SSC', tags: song, difficulties };
 }
 
@@ -123,6 +127,7 @@ export function readSm(source: string, filename: string): SscFile {
     throw new Error(hasCouple ? '这个 E 舞文件只有情侣谱。当前预览支持单人单板和双板。'
       : 'SM 文件里没有可用的 Pump 5 键、10 键或 E 舞脚谱。');
   }
+  attachLR(source, difficulties);
   return { title: songTitle(tags, filename), format: hasE5 ? 'E舞原谱' : 'SM', tags, difficulties };
 }
 
@@ -258,6 +263,10 @@ export function chartTiming(tags: Tags, format: string, rows = new Map<number, s
 }
 
 export function convertSsc(file: SscFile, difficulty: SscDifficulty, restoreRows = true): { chart: Chart; warnings: string[] } {
+  if (difficulty.lr) {
+    const result = convertSsc(file, { ...difficulty, lr: undefined }, restoreRows);
+    return { ...result, chart: lockLR(result.chart, difficulty.lr) };
+  }
   if (difficulty.routine) {
     // Each player starts from beat zero with independent subdivisions and hold tails.
     const parts = (difficulty.tags.NOTES ?? '').replace(/\/\/[^\r\n]*/g, '').split('&');

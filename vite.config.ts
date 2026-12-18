@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite';
 import { builtinAvatarModules } from './scripts/builtinAvatarModules.mjs';
+import { localLimbs } from './scripts/localLimbs.mjs';
 
 export default defineConfig({
   base: './',
-  plugins: [builtinAvatarModules()],
+  plugins: [builtinAvatarModules(), localLimbs()],
   worker: { format: 'es' },
   build: {
     rolldownOptions: {

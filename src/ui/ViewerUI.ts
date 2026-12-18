@@ -840,7 +840,7 @@ export class ViewerUI {
     this.footEditor.setChart(chart, preview);
   }
 
-  setFootworkSource(source: 'existing' | 'loading' | 'model' | 'fallback', error?: string): void {
+  setFootworkSource(source: 'existing' | 'loading' | 'model' | 'hybrid' | 'fallback', error?: string): void {
     const element = byId(this.root, 'chart-meta');
     element.dataset.footwork = source;
     const exportButton = byId<HTMLButtonElement>(this.root, 'foot-export');
@@ -851,7 +851,8 @@ export class ViewerUI {
     this.refreshSource = () => {
       exportButton.title = source === 'loading' ? t('正在推断脚法…') : '';
       element.title = {
-        existing: '', loading: t('正在用 SM 分析模型推断脚法…'), model: t('脚法来自 SM 分析的上下文模型，手动锁定优先。'),
+        existing: '', loading: t('正在推断脚法…'), model: t('脚法来自 SM 分析的上下文模型，手动锁定优先。'),
+        hybrid: t('混合脚法 · PIU-annotate 分析单键，SM 分析封键和长按。手动锁定优先。'),
         fallback: [error && feedback(error), t('当前采用基础脚法。')].filter(Boolean).join(' '),
       }[source];
     };

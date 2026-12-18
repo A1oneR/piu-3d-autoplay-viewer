@@ -29,6 +29,10 @@ const labels: Record<string, string> = {
   '踏板': 'Pad', '踏板预览方式': 'Pad layout', 'PIU · 有栏杆': 'PIU · Bar', 'E舞成名 · 无栏杆': 'E5 · No bar',
   '编辑玩家': 'Edit player', '全部玩家': 'All players',
   '难度': 'Difficulty', '角色': 'Avatar', '角色模型': 'Avatar model', '程序化人偶': 'Mannequin', '本地 VRM': 'Local VRM',
+  '宵崎奏 · kyrevoir': 'Kanade Yoisaki · kyrevoir',
+  '晓山瑞希 · Sakura yaoyao': 'Mizuki Akiyama · Sakura yaoyao',
+  '晓山瑞希 · なな / seisei': 'Mizuki Akiyama · なな / seisei',
+  'Exe · 异环/矩阵映画': 'Exe · NTE / 矩阵映画',
   '谱面': 'Chart', '编辑脚法': 'Footwork', '由下至上滚动的谱面': 'Upward scrolling chart',
   '快捷编辑': 'Quick edit', '左键 · 左脚': 'Left click · L', '右键 · 右脚': 'Right click · R',
   '渲染质量': 'Rendering', '节能 · 30 FPS': 'Eco · 30 FPS', '均衡 · 60 FPS': 'Balanced · 60 FPS', '高画质': 'High quality',
@@ -70,7 +74,8 @@ const labels: Record<string, string> = {
   '定位播放头': 'Go to playhead', '导出当前难度与脚法': 'Current difficulty and footwork', '导出 JSON': 'Export JSON',
   '抬脚高度': 'Foot lift', '重心平滑': 'Smoothing', '扭胯幅度': 'Hip rotation', '正在读取…': 'Loading…',
   '还没有保存的谱面。': 'No saved charts yet.', '未配音频': 'No audio', 'E舞原谱': 'E5',
-  '正在推断脚法…': 'Estimating footwork…', '正在用 SM 分析模型推断脚法…': 'Estimating footwork with the SM analysis model…',
+  '正在推断脚法…': 'Estimating footwork…',
+  '混合脚法 · PIU-annotate 分析单键，SM 分析封键和长按。手动锁定优先。': 'Hybrid · PIU-annotate for free taps, SM for chords and holds. Manual overrides take priority.',
   '脚法来自 SM 分析的上下文模型，手动锁定优先。': 'SM model predictions with manual overrides.',
   '当前采用基础脚法。': 'Using basic footwork estimation.', '音符': 'notes',
   'E舞成名 / 单板': 'E5 / SINGLE', 'E舞成名 / 双板': 'E5 / DOUBLE',
@@ -163,6 +168,7 @@ export function feedback(value: string): string {
     if (split >= 0) return text.split('：').map(feedback).join(' — ');
     return t(text)
       .replace(/^已加载 /, 'Loaded ').replace(/^已恢复 /, 'Restored ').replace(/^已切换到 /, 'Switched to ')
+      .replace(/^(Loaded |正在加载 )宵崎奏$/, '$1Kanade Yoisaki')
       .replace(/^正在加载 /, 'Loading ').replace(/^不支持 /, 'Unsupported file ').replace(/^无法播放$/, 'Playback failed')
       .replace(/^3D 启动失败，请检查浏览器的 WebGL 2 支持。/, '3D startup failed. Check WebGL 2 support.')
       .replace(/^VRM 缺少必需的人形骨骼 (.+)。$/, 'Missing VRM bone $1.')

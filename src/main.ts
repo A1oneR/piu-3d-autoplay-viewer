@@ -643,13 +643,13 @@ function createLimbWorker(): Worker {
 function finishFootwork(result: LimbResponse): void {
   if (!pendingFootwork || result.revision !== pendingFootwork.revision) return;
   const { chart, locks } = pendingFootwork;
-  pendingFootwork = undefined;
+  if ('error' in result || result.source !== 'loading') pendingFootwork = undefined;
   if ('error' in result) {
     ui.setFootworkSource('fallback', result.error);
     return;
   }
   applyFootwork({ ...chart, notes: chart.notes.map((note, index) => ({ ...note, foot: locks[index] ?? result.feet[index] })) });
-  ui.setFootworkSource('model');
+  ui.setFootworkSource(result.source);
 }
 
 function editFootwork(changes: readonly FootEdit[]): void {

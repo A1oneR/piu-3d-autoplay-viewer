@@ -164,7 +164,7 @@ function better(a: Path, b: Path): boolean {
 }
 
 export function decodeLimbs(chart: Chart, observation: LimbObservations, logits: Float64Array,
-  preview: Preview, locks: readonly (Foot | null)[]): Foot[] {
+  preview: Preview, locks: readonly (Foot | null)[], piuFeet?: string): Foot[] {
   const { rows, notePoints } = observation;
   let states = new Map<number, Path>([[0, { leftHeld: 0, rightHeld: 0, right: 0, unresolved: 0, cost: 0 }]]);
   for (const row of rows) {
@@ -189,7 +189,7 @@ export function decodeLimbs(chart: Chart, observation: LimbObservations, logits:
     const add = (parent: Path, left: number, right: number, unresolved: boolean, cost: number) => {
       const heldAfter = held | heads;
       // SM/E5 rows do not label jumps. Give possible E5 brackets a prior without overriding strong opposite-foot evidence.
-      const bracketBonus = preview === 'e5' && !unresolved
+      const bracketBonus = !piuFeet && preview === 'e5' && !unresolved
         ? 2.7 * (Number(Boolean(left & press) && e5OuterBrackets.has(left)) + Number(Boolean(right & press) && e5OuterBrackets.has(right))) : 0;
       const candidate: Path = {
         parent, leftHeld: left & heldAfter, rightHeld: right & heldAfter, right,
@@ -221,7 +221,15 @@ export function decodeLimbs(chart: Chart, observation: LimbObservations, logits:
   for (const state of states.values()) if (!best || better(state, best)) best = state;
   const feet = chart.notes.map(note => note.foot);
   for (let i = rows.length - 1; i >= 0 && best; i--, best = best.parent) {
-    for (const index of rows[i].notes) feet[index] = locks[index] ?? (best.right & (1 << chart.notes[index].pad) ? 'R' : 'L');
+    // Only an isolated tap with neither foot occupied can change sides without
+    // altering the decoded path of a hold or a bracket. Coordinates are in panel order.
+    const row = rows[i];
+    const freeTap = piuFeet && !row.held && !row.heads && row.notes.length === 1;
+    for (const index of row.notes) {
+      const foot = freeTap ? piuFeet[notePoints[index]] : undefined;
+      feet[index] = locks[index] ?? (foot === 'L' || foot === 'R' ? foot
+        : best.right & (1 << chart.notes[index].pad) ? 'R' : 'L');
+    }
   }
   return feet;
 }

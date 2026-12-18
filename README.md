@@ -59,6 +59,8 @@ npm run preview
 
 - 如需在「角色」菜单中内置本地模型，请将有权使用的 `.vrm` 文件放入 `assets/avatars/`，并在 [角色配置](src/character/avatars.ts) 的 `builtinAvatars` 中修改现有条目的显示名称和模块文件名。例如，模型文件为 `dancer.vrm` 时，将 `module` 设为 `dancer.js`。重启开发服务或重新构建后即可选择该角色。请遵守模型的署名和再分发许可。
 - 如果本机已有上下文落脚 v4 的 LightGBM 权重，可运行 `python3 scripts/pack_limb_models.py <limb-models 目录>`，将单板和双板权重写入 `src/engine/models/`。从 GitHub 检出的项目默认使用根据踏板距离、交替偏好等规则计算的基础脚法。
+- **本机混合脚法**。在上述 SM 权重基础上，把 [piu-annotate](https://github.com/maxwshen/piu-annotate/tree/3549940b4d02c83545c01933182753ce10c19c6a) 的 `piu_annotate/` 和 `artifacts/models/120524/` 分别放到 `.local-limbs/piu_annotate/` 和 `.local-limbs/models/`。用 Python 3.12 在 `.local-limbs/env` 创建虚拟环境并安装 `lightgbm numpy<2.3 pandas<3 scikit-learn loguru tqdm pyyaml hackerargs`。配置后重启 `npm run dev`，或重新构建后运行 `npm run preview`，通过 localhost 或 127.0.0.1 访问。无需单独启动 Python。
+- 导入未标注的谱面后会先显示 SM 结果。PIU-annotate 只接管没有长按占脚的单个点按，封键、同踩和长按由 SM 模型按踏板模式统一解码。悬停在谱面信息上可查看来源。手动锁定始终优先。推理仅向本机发送时间、拍号、键位状态、板宽和难度。纯静态部署不运行 Python，服务不可用时保留 SM 结果。
 - VRM、可选权重和 `.verification/` 内的测试素材由 Git 忽略。对外部署时，请从干净检出的源码构建，构建过程会把本机可选资源打包进产物。
 
 推送或提交拉取请求后，GitHub Actions 会按锁文件安装依赖，运行 TypeScript 检查、生产构建和 Python 语法检查。主仓库的 `main` 通过检查后会自动部署到 GitHub Pages。

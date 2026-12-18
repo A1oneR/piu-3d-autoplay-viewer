@@ -1,6 +1,7 @@
 import { decodeLimbs, observeLimbs } from './limbAnalysis';
 import type { LimbObservations } from './limbAnalysis';
 import { LimbModel } from './limbModel';
+import { beatAt } from './timing';
 import type { Chart, Foot } from './chart';
 import type { Mode, Preview } from '../scene/layout';
 
@@ -12,11 +13,38 @@ export interface LimbRequest {
   locks: (Foot | null)[];
 }
 
-export type LimbResponse = { revision: number; feet: Foot[] } | { revision: number; error: string };
+export type LimbResponse = { revision: number; feet: Foot[]; source: 'model' | 'hybrid' | 'loading' }
+  | { revision: number; error: string };
 
 const modelModules = import.meta.glob<{ data: string }>('./models/*.json', { import: 'default' });
 const models: Partial<Record<Mode, Promise<LimbModel>>> = {};
-const cached = new Map<number, { observations: LimbObservations; logits: Float64Array }>();
+const cached = new Map<number, {
+  observations: LimbObservations;
+  logits: Float64Array;
+  prediction?: Promise<string | undefined>;
+  ready?: boolean;
+}>();
+
+async function predictTaps(chart: Chart, observations: LimbObservations): Promise<string | undefined> {
+  const zero = chart.notes[0].time;
+  const rows = observations.rows.map(({ time, press, heads, tails, held }) => {
+    const t = Math.round((zero + time) * 1e8) / 1e8;
+    return [t, beatAt(chart, t), press, heads, tails, held];
+  });
+  const level = Number(chart.difficulty?.match(/\d+/)?.[0]) || 15;
+  try {
+    const response = await fetch('/__local_limbs', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ width: chart.mode === 'single' ? 5 : 10, level, rows }),
+      signal: AbortSignal.timeout(50000), redirect: 'error', mode: 'same-origin',
+    });
+    if (!response.ok) return;
+    const feet: unknown = await response.json();
+    if (typeof feet === 'string' && feet.length === chart.notes.length && /^[LR]+$/.test(feet)) return feet;
+  } catch {
+    // Local inference is optional. The SM decoder remains available offline.
+  }
+}
 
 async function requestModel(mode: Mode): Promise<LimbModel> {
   const load = modelModules[mode === 'single' ? './models/singles.json' : './models/doubles.json'];
@@ -43,7 +71,18 @@ async function analyze(request: LimbRequest): Promise<LimbResponse> {
     cached.delete(chartId);
     cached.set(chartId, data);
     if (cached.size > 8) cached.delete(cached.keys().next().value!);
-    return { revision, feet: decodeLimbs(chart, data.observations, data.logits, preview, locks) };
+    const { observations, logits } = data;
+    const decode = (feet?: string) => decodeLimbs(chart, observations, logits, preview, locks, feet);
+    if (import.meta.env.PIU_LOCAL_LIMBS && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+      && observations.rows.some(row => !row.held && !row.heads && row.notes.length === 1)) {
+      if (!data.ready) self.postMessage({ revision, feet: decode(), source: 'loading' } satisfies LimbResponse);
+      data.prediction ??= predictTaps(chart, observations);
+      const prediction = await data.prediction;
+      data.ready = Boolean(prediction);
+      if (prediction) return { revision, feet: decode(prediction), source: 'hybrid' };
+      data.prediction = undefined;
+    }
+    return { revision, feet: decode(), source: 'model' };
   } catch (error) {
     return { revision, error: error instanceof Error ? error.message : String(error) };
   }

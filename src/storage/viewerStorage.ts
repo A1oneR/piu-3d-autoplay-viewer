@@ -111,7 +111,11 @@ export function readPreferences(): ViewerPreferences {
     scrollMode: stored?.scrollMode === 'bpm' ? 'bpm' : 'constant',
     scrollRate: speed(scrollRate, 1),
     arcadeScrollRate: speed(arcadeScrollRate, speed(scrollRate, 1)),
-    armTuning: { 'yan-regular': arms('yan-regular'), 'yan-street': arms('yan-street') },
+    armTuning: {
+      'yan-regular': arms('yan-regular'), 'yan-street': arms('yan-street'),
+      'yan-regular-v2': arms('yan-regular-v2'), 'yan-street-v2': arms('yan-street-v2'),
+      kanade: arms('kanade'), 'mizuki-sakura': arms('mizuki-sakura'), mizuki: arms('mizuki'), exe: arms('exe'),
+    },
     e5CenterScale: clamp(e5CenterScale, e5CenterRange.min, e5CenterRange.max, 1),
   };
 }

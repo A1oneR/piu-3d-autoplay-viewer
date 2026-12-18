@@ -12,3 +12,5 @@ __pycache__/
 *.vrm
 /src/engine/models/*.json
 /public/avatars/
+/.local-limbs/
+/.local-avatars/

@@ -826,20 +826,20 @@ export class DancerStudioDisplay {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(scale, scale);
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha *= alpha * 0.46;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
     ctx.font = 'italic 900 32px "Arial Black", "Segoe UI", sans-serif';
     const perfGrad = ctx.createLinearGradient(0, -16, 0, 14);
-    perfGrad.addColorStop(0, '#fff7cc');
-    perfGrad.addColorStop(0.5, '#ffd038');
-    perfGrad.addColorStop(1, '#ff7700');
+    perfGrad.addColorStop(0, '#e1c890');
+    perfGrad.addColorStop(0.5, '#daa444');
+    perfGrad.addColorStop(1, '#cf752e');
     ctx.lineJoin = 'round';
-    ctx.shadowColor = '#ff8800';
-    ctx.shadowBlur = 12;
+    ctx.shadowColor = '#d684374d';
+    ctx.shadowBlur = 3;
     ctx.strokeStyle = '#6b2700';
-    ctx.lineWidth = 5;
+    ctx.lineWidth = 3;
     ctx.strokeText('PERFECT', 0, -24);
     ctx.fillStyle = perfGrad;
     ctx.fillText('PERFECT', 0, -24);
@@ -848,13 +848,13 @@ export class DancerStudioDisplay {
     if (hitCount >= 2) {
       ctx.font = 'italic 900 17px "Arial Black", "Segoe UI", sans-serif';
       const comboGrad = ctx.createLinearGradient(0, -2, 0, 14);
-      comboGrad.addColorStop(0, '#ffffff');
-      comboGrad.addColorStop(0.45, '#ff85b8');
-      comboGrad.addColorStop(1, '#ff176e');
-      ctx.shadowColor = '#ff176e';
-      ctx.shadowBlur = 8;
+      comboGrad.addColorStop(0, '#dfbbc9');
+      comboGrad.addColorStop(0.45, '#d777a2');
+      comboGrad.addColorStop(1, '#ba416e');
+      ctx.shadowColor = '#ba416e4d';
+      ctx.shadowBlur = 2;
       ctx.strokeStyle = '#5c0026';
-      ctx.lineWidth = 3.5;
+      ctx.lineWidth = 2;
       ctx.strokeText('COMBO', 0, 4);
       ctx.fillStyle = comboGrad;
       ctx.fillText('COMBO', 0, 4);
@@ -862,13 +862,13 @@ export class DancerStudioDisplay {
 
       ctx.font = 'italic 900 40px "Arial Black", "Segoe UI", sans-serif';
       const numGrad = ctx.createLinearGradient(0, 18, 0, 56);
-      numGrad.addColorStop(0, '#ffffff');
-      numGrad.addColorStop(0.5, '#8ef7ff');
-      numGrad.addColorStop(1, '#00b4ff');
-      ctx.shadowColor = '#00aaff';
-      ctx.shadowBlur = 10;
+      numGrad.addColorStop(0, '#bed9e2');
+      numGrad.addColorStop(0.5, '#79c7d8');
+      numGrad.addColorStop(1, '#398cc4');
+      ctx.shadowColor = '#398cc44d';
+      ctx.shadowBlur = 3;
       ctx.strokeStyle = '#003594';
-      ctx.lineWidth = 6;
+      ctx.lineWidth = 3;
       ctx.strokeText(String(hitCount), 0, 38);
       ctx.fillStyle = numGrad;
       ctx.fillText(String(hitCount), 0, 38);
